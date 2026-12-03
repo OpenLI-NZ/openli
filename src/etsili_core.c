@@ -191,11 +191,11 @@ static inline void encode_other_targets(wandder_encoder_t *encoder,
 
     int i;
 
-    ENC_CSEQUENCE(encoder, 0);
     for (i = 0; i < others->count; i++) {
+        ENC_CSEQUENCE(encoder, 0);
         encode_ipaddress(encoder, precomputed, &(others->targets[i]));
+        END_ENCODED_SEQUENCE(encoder, 1);
     }
-    END_ENCODED_SEQUENCE(encoder, 1);
 
 }
 
