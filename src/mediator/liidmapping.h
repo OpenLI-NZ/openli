@@ -30,9 +30,13 @@
 #include "config.h"
 #include <Judy.h>
 #include <uthash.h>
+#include <stdbool.h>
 
 #include "intercept.h"
 typedef struct liidmapping liid_map_entry_t;
+
+typedef void (*openli_stat_counter_cb)(char *liid_key, uint16_t count,
+        void *arg, bool is_iri);
 
 /** Structure describing an LIID->agency association */
 typedef struct added_liid {
@@ -93,6 +97,11 @@ struct liidmapping {
     payload_encryption_method_t encrypt;
 
     openli_liid_format_t liid_format;
+
+    uint64_t iris_consumed;
+    uint64_t ccs_consumed;
+    uint64_t last_logged_iris_consumed;
+    uint64_t last_logged_ccs_consumed;
 };
 
 /** The map used to track which LIIDs should be sent to which agencies */

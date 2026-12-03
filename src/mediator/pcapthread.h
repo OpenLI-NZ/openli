@@ -51,6 +51,18 @@ typedef struct active_pcap_output {
     /** The number of packets written to the open file so far */
     int pktwritten;
 
+    /** The total number of packets written to all pcap files */
+    uint64_t total_pktwritten;
+
+    /** The value of total_pktwritten when we last logged its value (for
+     *  calculating deltas)
+     */
+    uint64_t last_logged_pktwritten;
+
+    /** Flag to indicate whether the "opened new trace file" log message
+     *  has been written for the current URI */
+    uint8_t logged_open;
+
     UT_hash_handle hh;
 } active_pcap_output_t;
 

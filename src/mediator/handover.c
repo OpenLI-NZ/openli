@@ -905,14 +905,16 @@ int receive_handover(handover_t *ho) {
  *
  *  @return -1 if the RMQ connection was destroyed, 0 otherwise
  */
-int check_handover_rmq_status(handover_t *ho, char *agencyid) {
+int check_handover_rmq_status(handover_t *ho, char *agencyid,
+        openli_stat_counter_cb count_cb, void *count_cb_arg) {
     const char *hi_str = NULL;
     int r;
 
     if (ho->handover_type == HANDOVER_HI2) {
         hi_str = "HI2";
         r = consume_mediator_iri_messages(ho->rmq_consumer,
-                &(ho->ho_state->buf), 1, &(ho->ho_state->next_rmq_ack));
+                &(ho->ho_state->buf), 1, &(ho->ho_state->next_rmq_ack),
+                count_cb, count_cb_arg);
     } else if (ho->handover_type == HANDOVER_RAWIP) {
         hi_str = "RAWIP";
         r = consume_mediator_rawip_messages(ho->rmq_consumer,
@@ -920,7 +922,8 @@ int check_handover_rmq_status(handover_t *ho, char *agencyid) {
     } else {
         hi_str = "HI3";
         r = consume_mediator_cc_messages(ho->rmq_consumer,
-                &(ho->ho_state->buf), 1, &(ho->ho_state->next_rmq_ack));
+                &(ho->ho_state->buf), 1, &(ho->ho_state->next_rmq_ack),
+                count_cb, count_cb_arg);
     }
 
     if (r == -2) {

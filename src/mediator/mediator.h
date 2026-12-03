@@ -44,6 +44,8 @@
 #include "lea_send_thread.h"
 #include "yaml_modifier.h"
 
+extern const char *nottype_strings[5];
+
 /** Global state variables for a mediator instance */
 typedef struct med_state {
 
@@ -108,6 +110,9 @@ typedef struct med_state {
     /** The frequency to rotate the pcap files (in minutes) */
     uint32_t pcaprotatefreq;
 
+    /** The frequency at which to emit the latest record counts (in seconds) */
+    uint32_t record_count_frequency;
+
     /** The SSL configuration for the mediator */
     openli_ssl_config_t sslconf;
 
@@ -125,7 +130,7 @@ void mediator_flag_status_change(void);
 
 int handle_base_mediator_config_changes(mediator_state_t *state,
         openli_yaml_config_pending_updates_t *pending, char *json,
-        int *listenchanged, int *opidchanged);
+        int *listenchanged, int *opidchanged, int *recfreqchanged);
 
 int handle_pcap_mediator_config_changes(mediator_state_t *state,
         openli_yaml_config_pending_updates_t *pending, char *json,

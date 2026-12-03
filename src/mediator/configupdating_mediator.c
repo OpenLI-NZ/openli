@@ -31,17 +31,18 @@
 
 int handle_base_mediator_config_changes(mediator_state_t *state,
         openli_yaml_config_pending_updates_t *pending, char *json,
-        int *listenchanged, int *opidchanged) {
+        int *listenchanged, int *opidchanged, int *recfreqchanged) {
 
     struct json_tokener *tknr;
     struct json_object *parsed = NULL;
     struct json_object *listenaddr_json, *listenport_json;
-    struct json_object *opid_json, *altopid_json;
+    struct json_object *opid_json, *altopid_json, *recordfreq_json;
     int ret = -1;
     const char *listenaddr = NULL;
     const char *listenport = NULL;
     const char *opid = NULL;
     const char *altopid = NULL;
+    const char *recordfreq = NULL;
 
     listenaddr_json = listenport_json = NULL;
     opid_json = altopid_json = NULL;
@@ -53,6 +54,32 @@ int handle_base_mediator_config_changes(mediator_state_t *state,
         logger(LOG_INFO, "OpenLI mediator: unable to parse JSON configuration received from provisioner: %s",
                 json_tokener_error_desc(json_tokener_get_error(tknr)));
         goto basefail;
+    }
+
+    if (json_object_object_get_ex(parsed, "recordcountfreq",
+            &recordfreq_json) &&
+            (json_object_is_type(recordfreq_json, json_type_string) ||
+             json_object_is_type(recordfreq_json, json_type_int))) {
+        recordfreq = json_object_get_string(recordfreq_json);
+        if (recordfreq) {
+            char *endptr = NULL;
+            long freqint;
+            errno = 0;
+
+            freqint = strtol(recordfreq, &endptr, 10);
+            if (endptr == recordfreq || freqint < 0) {
+                logger(LOG_INFO, "OpenLI mediator: invalid value for recordcountfreq option in update sent by provisioner: %s", recordfreq);
+                goto basefail;
+            }
+
+            if ((uint32_t)freqint != state->record_count_frequency) {
+                state->record_count_frequency = (uint32_t)freqint;
+                *endptr = '\0';
+                UPDATE_SCALAR_CONFIG(pending, "recordcountfreq", recordfreq,
+                        false, true);
+                *recfreqchanged = 1;
+            }
+        }
     }
 
     if (json_object_object_get_ex(parsed, "operatorid", &opid_json) &&

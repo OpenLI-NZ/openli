@@ -338,6 +338,7 @@ static int open_pcap_output_file(lea_thread_state_t *state,
     }
     act->uri = strdup(uri);
     act->pktwritten = 0;
+    act->logged_open = 0;
 
     return 0;
 
@@ -373,7 +374,7 @@ static active_pcap_output_t *create_new_pcap_output(
         return act;
     }
 
-    act = (active_pcap_output_t *)malloc(sizeof(active_pcap_output_t));
+    act = (active_pcap_output_t *)calloc(1, sizeof(active_pcap_output_t));
     act->liid = strdup(liid);
     act->liid_key = strdup(liid_key);
     act->uri = NULL;
@@ -494,13 +495,16 @@ static int write_rawip_record_to_pcap(const uint8_t *record,
                 free(pcapout->uri);
             }
         } else {
-            if (pcapout->pktwritten == 0 && pcapout->uri) {
+            if (pcapout->pktwritten == 0 && pcapout->uri &&
+                    pcapout->logged_open == 0) {
                 logger(LOG_INFO,
                         "OpenLI Mediator: opened new trace file %s for LIID %s",
                         pcapout->uri, pcapout->liid);
+                pcapout->logged_open = 1;
             }
 
             pcapout->pktwritten += 1;
+            pcapout->total_pktwritten += 1;
         }
     }
 
@@ -773,8 +777,17 @@ int handle_pcap_thread_messages(lea_thread_state_t *state,
 
         if (msg.type == MED_LEA_MESSAGE_RELOAD_CONFIG) {
             /* Config has potentially changed, so re-read it */
+            uint64_t old_rcf = state->record_count_frequency;
+
             if (read_parent_config(state) == 1) {
                 reset_handover_rmq(pstate->rawip_handover);
+            }
+
+            if (state->record_count_frequency != old_rcf) {
+                active_pcap_output_t *pcapout, *tmp;
+                HASH_ITER(hh, pstate->active, pcapout, tmp) {
+                    pcapout->last_logged_pktwritten = pcapout->total_pktwritten;
+                }
             }
         }
 
@@ -834,6 +847,8 @@ static int pcap_thread_epoll_event(lea_thread_state_t *state,
 
     openli_epoll_ev_t *mev = (openli_epoll_ev_t *)(ev->data.ptr);
     int ret = 0;
+    active_pcap_output_t *pcapout, *tmp;
+    uint64_t delta_written;
 
     switch (mev->fdtype) {
         case OPENLI_EPOLL_SIGCHECK_TIMER:
@@ -845,9 +860,25 @@ static int pcap_thread_epoll_event(lea_thread_state_t *state,
                 ret = 0;
             }
             break;
+        case OPENLI_EPOLL_STATS_TIMER:
+            halt_openli_timer(mev);
+            HASH_ITER(hh, pstate->active, pcapout, tmp) {
+                delta_written = pcapout->total_pktwritten -
+                        pcapout->last_logged_pktwritten;
+                if (delta_written == 0) {
+                    continue;
+                }
+                logger(LOG_INFO, "OpenLI Mediator: Intercept records for LIID %s written to pcap files in the last %u seconds: %lu (%lu)",
+                        pcapout->liid_key, state->record_count_frequency,
+                        delta_written, pcapout->total_pktwritten);
+                pcapout->last_logged_pktwritten = pcapout->total_pktwritten;
+            }
+            start_openli_timer(mev, state->record_count_frequency);
+            break;
         case OPENLI_EPOLL_RMQCHECK_TIMER:
             halt_openli_timer(mev);
-            check_handover_rmq_status(pstate->rawip_handover, "pcapdisk");
+            check_handover_rmq_status(pstate->rawip_handover, "pcapdisk",
+                    NULL, NULL);
             start_openli_timer(mev, state->rmq_hb_freq);
             break;
         case OPENLI_EPOLL_CEASE_LIID_TIMER:

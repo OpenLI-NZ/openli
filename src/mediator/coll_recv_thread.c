@@ -94,7 +94,7 @@
 void init_med_collector_config(mediator_collector_config_t *config,
         uint8_t usetls, openli_ssl_config_t *sslconf,
         openli_RMQ_config_t *rmqconf, uint32_t mediatorid,
-        char *operatorid) {
+        char *operatorid, uint32_t record_count_frequency) {
 
     config->usingtls = usetls;
     config->sslconf = sslconf;
@@ -105,6 +105,7 @@ void init_med_collector_config(mediator_collector_config_t *config,
     } else {
         config->operatorid = NULL;
     }
+    config->record_count_frequency = record_count_frequency;
 
     pthread_mutex_init(&(config->mutex), NULL);
 }
@@ -121,7 +122,8 @@ void init_med_collector_config(mediator_collector_config_t *config,
  *                      mediator
  */
 void update_med_collector_config(mediator_collector_config_t *config,
-        uint8_t usetls, uint32_t mediatorid, char *operatorid) {
+        uint8_t usetls, uint32_t mediatorid, char *operatorid,
+        uint32_t record_count_frequency) {
 
     pthread_mutex_lock(&(config->mutex));
 
@@ -133,6 +135,7 @@ void update_med_collector_config(mediator_collector_config_t *config,
     if (operatorid) {
         config->operatorid = strdup(operatorid);
     }
+    config->record_count_frequency = record_count_frequency;
 
     pthread_mutex_unlock(&(config->mutex));
 }
@@ -446,18 +449,24 @@ static col_known_liid_t *collrecv_save_message(coll_recv_t *col,
     if (msgtype == OPENLI_PROTO_ETSI_IRI) {
         if (enqueue_liid_saved_queue(&(known->iri_queue), liid,
                     msgbody, msglen, msgtype) < 0) {
+            known->iris_dropped ++;
             return NULL;
         }
+        known->iris_received ++;
     } else if (msgtype == OPENLI_PROTO_ETSI_CC) {
         if (enqueue_liid_saved_queue(&(known->cc_queue), liid,
                     msgbody, msglen, msgtype) < 0) {
+            known->ccs_dropped ++;
             return NULL;
         }
+        known->ccs_received ++;
     } else {
         if (enqueue_liid_saved_queue(&(known->raw_queue), liid,
                     msgbody, msglen, msgtype) < 0) {
+            known->raw_dropped ++;
             return NULL;
         }
+        known->raw_received ++;
     }
 
     return known;
@@ -774,6 +783,7 @@ static int _process_received_data(coll_recv_t *col, uint8_t *msgbody,
 
     if (msgtype == OPENLI_PROTO_ETSI_IRI) {
         if (found->declared_int_rmq) {
+            uint32_t slot_idx;
             r = publish_iri_on_mediator_liid_RMQ_queue(
                     col->amqp_producer_state, msgbody, msglen,
                     found->liid, found->queuenames[0], &(col->rmq_blocked));
@@ -782,7 +792,18 @@ static int _process_received_data(coll_recv_t *col, uint8_t *msgbody,
                 disconnect_mediator_producer_RMQ(col);
                 r = 0;
             } else {
+                if (r > 0) {
+                    found->iris_published ++;
+                }
+                if (found->iri_queue.tail == 0) {
+                    slot_idx = found->iri_queue.capacity - 1;
+                } else {
+                    slot_idx = found->iri_queue.tail - 1;
+                }
+
                 col->total_iri_unacked ++;
+                col->iris_published ++;
+                found->iri_queue.slots[slot_idx].delivtag = col->iris_published;
             }
 
         } else {
@@ -872,6 +893,8 @@ static int publish_pending_cc_batches(coll_recv_t *col) {
                     known->queuenames[1], &(col->rmq_blocked));
             if (r <= 0) {
                 return r;
+            } else {
+                known->ccs_published += count;
             }
             col->ccs_published ++;
             tag_idx = start_index;
@@ -941,7 +964,10 @@ static int publish_pending_raw_batches(coll_recv_t *col) {
                     known->queuenames[2], &(col->rmq_blocked));
             if (r <= 0) {
                 return r;
+            } else {
+                known->raw_published += count;
             }
+
             col->raw_published ++;
             tag_idx = start_index;
             for (size_t i = 0; i < count; i++) {
@@ -978,6 +1004,7 @@ static int process_all_saved_messages(coll_recv_t *col) {
                         disconnect_mediator_producer_RMQ(col);
                         return r;
                     }
+                    known->iris_published ++;
                     col->iris_published ++;
                     slot->delivtag = col->iris_published;
                 }
@@ -1204,6 +1231,104 @@ processacks:
 
 }
 
+static void reset_latest_record_counts(coll_recv_t *col) {
+    col_known_liid_t *known, *tmp;
+    HASH_ITER(hh, col->known_liids, known, tmp) {
+        known->last_logged_iris_dropped = known->iris_dropped;
+        known->last_logged_iris_received = known->iris_received;
+        known->last_logged_iris_published = known->iris_published;
+        known->last_logged_ccs_dropped = known->ccs_dropped;
+        known->last_logged_ccs_received = known->ccs_received;
+        known->last_logged_ccs_published = known->ccs_published;
+        known->last_logged_raw_dropped = known->raw_dropped;
+        known->last_logged_raw_received = known->raw_received;
+        known->last_logged_raw_published = known->raw_published;
+    }
+}
+
+static void log_latest_record_counts(coll_recv_t *col) {
+
+    col_known_liid_t *known, *tmp;
+    uint64_t delta_iris_dropped, delta_ccs_dropped, delta_iris_received;
+    uint64_t delta_ccs_received, delta_iris_published, delta_ccs_published;
+    uint64_t delta_raw_dropped, delta_raw_published, delta_raw_received;
+
+    HASH_ITER(hh, col->known_liids, known, tmp) {
+        delta_iris_dropped =
+                known->iris_dropped - known->last_logged_iris_dropped;
+        delta_ccs_dropped =
+                known->ccs_dropped - known->last_logged_ccs_dropped;
+        delta_raw_dropped =
+                known->raw_dropped - known->last_logged_raw_dropped;
+        delta_iris_received =
+                known->iris_received - known->last_logged_iris_received;
+        delta_ccs_received =
+                known->ccs_received - known->last_logged_ccs_received;
+        delta_raw_received =
+                known->raw_received - known->last_logged_raw_received;
+        delta_iris_published =
+                known->iris_published - known->last_logged_iris_published;
+        delta_ccs_published =
+                known->ccs_published - known->last_logged_ccs_published;
+        delta_raw_published =
+                known->raw_published - known->last_logged_raw_published;
+
+        if (delta_iris_dropped == 0 && delta_ccs_dropped == 0 &&
+                delta_iris_published == 0 && delta_ccs_published == 0 &&
+                delta_iris_received == 0 && delta_ccs_received == 0 &&
+                delta_raw_received == 0 && delta_raw_published == 0 &&
+                delta_raw_dropped == 0 && known->raw_queue.count == 0 &&
+                known->iri_queue.count == 0 && known->cc_queue.count == 0) {
+            continue;
+        }
+
+        logger(LOG_INFO,
+                "OpenLI Mediator: Intercept records for LIID %s received from collector %s in the last %u seconds",
+                known->liid, col->uuidstr, col->record_count_frequency);
+        if (delta_ccs_received > 0 || delta_ccs_published > 0 ||
+                delta_ccs_dropped > 0 || known->cc_queue.count > 0 ||
+                delta_iris_received > 0 || delta_iris_published > 0 ||
+                delta_iris_dropped > 0 || known->iri_queue.count > 0) {
+            logger(LOG_INFO,
+                    "Coll Recv %s:%s: IRI rx=%lu (%lu) pub=%lu (%lu) drop=%lu (%lu) inq=%u",
+                    known->liid, col->uuidstr,
+                    delta_iris_received, known->iris_received,
+                    delta_iris_published, known->iris_published,
+                    delta_iris_dropped, known->iris_dropped,
+                    known->iri_queue.count);
+            logger(LOG_INFO,
+                    "Coll Recv %s:%s: CC rx=%lu (%lu) pub=%lu (%lu) drop=%lu (%lu) inq=%u",
+                    known->liid, col->uuidstr,
+                    delta_ccs_received, known->ccs_received,
+                    delta_ccs_published, known->ccs_published,
+                    delta_ccs_dropped, known->ccs_dropped,
+                    known->cc_queue.count);
+        }
+
+        if (delta_raw_received > 0 || delta_raw_published > 0 ||
+                delta_raw_dropped > 0 || known->raw_queue.count > 0) {
+            logger(LOG_INFO,
+                    "Coll Recv %s:%s: RAW rx=%lu (%lu) pub=%lu (%lu) drop=%lu (%lu) inq=%u",
+                    known->liid, col->uuidstr,
+                    delta_raw_received, known->raw_received,
+                    delta_raw_published, known->raw_published,
+                    delta_raw_dropped, known->raw_dropped,
+                    known->raw_queue.count);
+        }
+
+        known->last_logged_iris_dropped = known->iris_dropped;
+        known->last_logged_iris_received = known->iris_received;
+        known->last_logged_iris_published = known->iris_published;
+        known->last_logged_ccs_dropped = known->ccs_dropped;
+        known->last_logged_ccs_received = known->ccs_received;
+        known->last_logged_ccs_published = known->ccs_published;
+        known->last_logged_raw_dropped = known->raw_dropped;
+        known->last_logged_raw_received = known->raw_received;
+        known->last_logged_raw_published = known->raw_published;
+    }
+
+}
+
 /** Handler method for any file descriptors or timers that are reported as
  *  "ready" by epoll.
  *
@@ -1230,6 +1355,19 @@ static int collector_thread_epoll_event(coll_recv_t *col,
                 ret = -1;
             }
             break;
+        case OPENLI_EPOLL_STATS_TIMER:
+            halt_openli_timer(mev);
+            consume_mediator_RMQ_producer_acks(col);
+            log_latest_record_counts(col);
+
+            if (start_openli_timer(mev, col->record_count_frequency) < 0) {
+                logger(LOG_INFO, "OpenLI Mediator: unable to reset statistic output timer in collector thread for %s: %s", col->ipaddr, strerror(errno));
+                ret = -1;
+            } else {
+                ret = 0;
+            }
+            break;
+
         case OPENLI_EPOLL_QUEUE_EXPIRE_TIMER:
             /* Time to purge any state for inactive LIIDs */
             halt_openli_timer(mev);
@@ -1376,7 +1514,7 @@ static void *start_collector_thread(void *params) {
     int is_halted = 0, i, r;
     col_thread_msg_t msg;
     int epoll_fd = -1, timerexpired, nfds;
-    openli_epoll_ev_t *timerev, *queuecheck = NULL;
+    openli_epoll_ev_t *timerev, *queuecheck = NULL, *rectimerev = NULL;
     struct epoll_event evs[64];
 
     if (col->ipaddr == NULL) {
@@ -1392,6 +1530,7 @@ static void *start_collector_thread(void *params) {
         col->rmq_hb_freq = col->parentconfig->rmqconf->heartbeatFreq;
         col->internalpass = strdup(col->parentconfig->rmqconf->internalpass);
     }
+    col->record_count_frequency = col->parentconfig->record_count_frequency;
     unlock_med_collector_config(col->parentconfig);
 
     epoll_fd = epoll_create1(0);
@@ -1413,6 +1552,9 @@ static void *start_collector_thread(void *params) {
 
     queuecheck = create_openli_timer(epoll_fd, NULL,
             OPENLI_EPOLL_QUEUE_EXPIRE_TIMER, 60);
+
+    rectimerev = create_openli_timer(epoll_fd, NULL,
+            OPENLI_EPOLL_STATS_TIMER, col->record_count_frequency);
 
     col->epoll_fd = epoll_fd;
     while (!is_halted) {
@@ -1462,6 +1604,15 @@ static void *start_collector_thread(void *params) {
                 /* re-save rmqconf->heartbeat */
                 col->rmq_hb_freq = col->parentconfig->rmqconf->heartbeatFreq;
 
+
+                if (col->record_count_frequency !=
+                        col->parentconfig->record_count_frequency) {
+                    halt_openli_timer(rectimerev);
+                    reset_latest_record_counts(col);
+                    col->record_count_frequency =
+                            col->parentconfig->record_count_frequency;
+                    start_openli_timer(rectimerev, col->record_count_frequency);
+                }
                 unlock_med_collector_config(col->parentconfig);
 
 
@@ -1593,6 +1744,7 @@ threadexit:
 
     destroy_openli_timer(queuecheck);
     destroy_openli_timer(timerev);
+    destroy_openli_timer(rectimerev);
     cleanup_collector_thread(col);
 
     close(epoll_fd);

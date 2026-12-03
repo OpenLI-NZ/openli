@@ -70,6 +70,10 @@ volatile int mediator_halt = 0;
  */
 volatile int reload_config = 0;
 
+const char *nottype_strings[5] = {
+    "INVALID", "Activated", "Deactivated", "Modified", "ALARM"
+};
+
 /** Flag used to indicate if we need to send a status update back to the
  *  provisioner.
  */
@@ -237,6 +241,7 @@ static int init_mediator_config(mediator_state_t *state,
     state->pcaptemplate = NULL;
     state->pcapcompress = 1;
     state->pcaprotatefreq = 30;
+    state->record_count_frequency = 60;
 
     /* Parse the provided config file */
     if (parse_mediator_config(configfile, state) == -1) {
@@ -318,7 +323,7 @@ static int init_med_state(mediator_state_t *state, char *configfile) {
             &(state->RMQ_conf), state->mediatorid, state->operatorid,
             state->shortoperatorid,
             state->pcapdirectory, state->pcaptemplate, state->pcapcompress,
-            state->pcaprotatefreq);
+            state->pcaprotatefreq, state->record_count_frequency);
 
     /* Initialise state and config for the collector receive threads */
     state->collector_threads.threads = NULL;
@@ -326,7 +331,7 @@ static int init_med_state(mediator_state_t *state, char *configfile) {
     init_med_collector_config(&(state->collector_threads.config),
             state->etsitls,
             &(state->sslconf), &(state->RMQ_conf), state->mediatorid,
-            state->operatorid);
+            state->operatorid, state->record_count_frequency);
 
     logger(LOG_DEBUG, "OpenLI Mediator: ETSI TLS encryption %s",
         state->etsitls ? "enabled" : "disabled");
@@ -401,7 +406,7 @@ static void update_lea_thread_config(mediator_state_t *state) {
             state->mediatorid, state->operatorid,
             state->shortoperatorid,
             state->pcapdirectory, state->pcaptemplate, state->pcapcompress,
-            state->pcaprotatefreq);
+            state->pcaprotatefreq, state->record_count_frequency);
 
     /* Send the "reload your config" message to every LEA thread */
     memset(&msg, 0, sizeof(msg));
@@ -415,18 +420,23 @@ static void update_lea_thread_config(mediator_state_t *state) {
 }
 
 static void update_coll_recv_thread_config(mediator_state_t *state) {
-    coll_recv_t *col_t, *tmp;
+    coll_recv_t *col_t, *tmp, *iter;
     col_thread_msg_t msg;
 
     update_med_collector_config(&(state->collector_threads.config),
-                state->etsitls, state->mediatorid, state->operatorid);
+                state->etsitls, state->mediatorid, state->operatorid,
+                state->record_count_frequency);
 
     /* Send the "reload your config" message to every collector thread */
     memset(&msg, 0, sizeof(msg));
 
     HASH_ITER(hh, state->collector_threads.threads, col_t, tmp) {
-        msg.type = MED_COLL_MESSAGE_RELOAD;
-        libtrace_message_queue_put(&(col_t->in_main), &msg);
+        iter = col_t;
+        while (iter) {
+            msg.type = MED_COLL_MESSAGE_RELOAD;
+            libtrace_message_queue_put(&(iter->in_main), &msg);
+            iter = iter->next;
+        }
     }
 }
 
@@ -701,7 +711,7 @@ static int receive_config_update(mediator_state_t *state, uint8_t *msgbody,
 
     char *newconfig = NULL;
     int rmqchanged = 0, listenchanged = 0, opidchanged = 0, pcapchanged = 0;
-    int tlschanged = 0;
+    int tlschanged = 0, recfreqchanged = 0;
 
     if (decode_updated_component_configuration(msgbody, msglen,
             &newconfig) < 0) {
@@ -715,7 +725,7 @@ static int receive_config_update(mediator_state_t *state, uint8_t *msgbody,
     }
 
     handle_base_mediator_config_changes(state, &(state->configupdates),
-            newconfig, &listenchanged, &opidchanged);
+            newconfig, &listenchanged, &opidchanged, &recfreqchanged);
 
     handle_pcap_mediator_config_changes(state, &(state->configupdates),
             newconfig, &pcapchanged);
@@ -744,11 +754,11 @@ static int receive_config_update(mediator_state_t *state, uint8_t *msgbody,
         send_mediator_listen_details(state, 0);
     }
 
-    if (opidchanged || pcapchanged || rmqchanged) {
+    if (opidchanged || pcapchanged || rmqchanged || recfreqchanged) {
         update_lea_thread_config(state);
     }
 
-    if (rmqchanged || tlschanged || opidchanged) {
+    if (rmqchanged || tlschanged || opidchanged || recfreqchanged) {
         update_coll_recv_thread_config(state);
     }
 
@@ -779,10 +789,6 @@ static int receive_hi1_notification(mediator_state_t *state, uint8_t *msgbody,
     lea_thread_msg_t msg;
     lea_thread_state_t *lea_t;
     int ret = 0;
-
-    char *nottype_strings[] = {
-        "INVALID", "Activated", "Deactivated", "Modified", "ALARM"
-    };
 
     /** See netcomms.c for this method */
     if (decode_hi1_notification(msgbody, msglen, ndata) == -1) {
@@ -871,7 +877,7 @@ static int receive_cease(mediator_state_t *state, uint8_t *msgbody,
     lea_thread_msg_t msg;
     lea_thread_state_t *lea_t, *tmp;
     col_thread_msg_t cmsg;
-    coll_recv_t *col_t, *ctmp;
+    coll_recv_t *col_t, *ctmp, *iter;
 
     /** See netcomms.c for this method */
     if (decode_cease_mediation(msgbody, msglen, &liid, &authcc) == -1) {
@@ -906,9 +912,13 @@ static int receive_cease(mediator_state_t *state, uint8_t *msgbody,
 
     memset(&cmsg, 0, sizeof(cmsg));
     HASH_ITER(hh, state->collector_threads.threads, col_t, ctmp) {
-        cmsg.type = MED_COLL_LIID_WITHDRAW;
-        cmsg.arg = (uint64_t)strdup(liid_key);
-        libtrace_message_queue_put(&(col_t->in_main), &cmsg);
+        iter = col_t;
+        while (iter) {
+            cmsg.type = MED_COLL_LIID_WITHDRAW;
+            cmsg.arg = (uint64_t)strdup(liid_key);
+            libtrace_message_queue_put(&(iter->in_main), &cmsg);
+            iter = iter->next;
+        }
     }
 
     free(liid);
@@ -1255,8 +1265,6 @@ static int reload_pcap_config(mediator_state_t *currstate,
     currstate->pcapcompress = newstate->pcapcompress;
     currstate->pcaprotatefreq = newstate->pcaprotatefreq;
 
-    
-
     return changed;
 }
 
@@ -1330,6 +1338,7 @@ static int reload_mediator_config(mediator_state_t *currstate) {
     int rmqchanged = 0;
     int medidchanged = 0;
     int opidchanged = 0;
+    int statfreqchanged = 0;
     char medid_str[32];
     char *jsonconfig;
 
@@ -1404,6 +1413,11 @@ static int reload_mediator_config(mediator_state_t *currstate) {
         currstate->RMQ_conf.heartbeatFreq = newstate.RMQ_conf.heartbeatFreq;
     }
 
+    if (currstate->record_count_frequency != newstate.record_count_frequency) {
+        currstate->record_count_frequency = newstate.record_count_frequency;
+        statfreqchanged = 1;
+    }
+
     /* Have any pcap-related config options changed? */
     pcapchanged = reload_pcap_config(currstate, &newstate);
     if (pcapchanged == -1) {
@@ -1413,7 +1427,8 @@ static int reload_mediator_config(mediator_state_t *currstate) {
     /* RabbitMQ heartbeat, mediator ID or operator ID has changed?
      * Tell LEA threads to update their local copies of this config...
      */
-    if (medidchanged || opidchanged || rmqchanged || pcapchanged) {
+    if (medidchanged || opidchanged || rmqchanged || pcapchanged ||
+            statfreqchanged) {
         update_lea_thread_config(currstate);
     }
 
@@ -1454,7 +1469,7 @@ static int reload_mediator_config(mediator_state_t *currstate) {
     }
 
     if (tlschanged != 0 || newstate.etsitls != currstate->etsitls ||
-            medidchanged || rmqchanged || opidchanged) {
+            medidchanged || rmqchanged || opidchanged || statfreqchanged) {
         /* Something has changed that will affect our collector receive
          * threads and therefore we may need to drop them and force them
          * to reconnect.
@@ -1539,8 +1554,14 @@ static void run(mediator_state_t *state) {
     signalev = create_openli_fdevent(state->epoll_fd, NULL,
             OPENLI_EPOLL_SIGNAL, state->signalev->fd, EPOLLIN);
 
+    if (state->record_count_frequency > 0) {
+        logger(LOG_INFO,
+                "OpenLI Mediator: updating record counters every %u seconds.",
+                state->record_count_frequency);
+    }
+
     logger(LOG_INFO,
-            "OpenLI Mediator: pcap output file rotation frequency is set to %d minutes.",
+            "OpenLI Mediator: pcap output file rotation frequency is set to %u minutes.",
             state->pcaprotatefreq);
 
     state->timerev = create_openli_timer(state->epoll_fd, NULL,

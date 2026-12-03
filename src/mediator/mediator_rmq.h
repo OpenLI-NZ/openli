@@ -307,6 +307,9 @@ int publish_cc_batch_on_mediator_liid_RMQ_queue(
         const openli_cc_batch_record_t *records, uint16_t record_count,
         char *liid, const char *queuename, uint8_t *is_blocked);
 
+typedef int (*openli_rawip_handler_cb)(const uint8_t *record,
+        uint32_t record_len, void *userdata); 
+
 /** Consumes CC records using an RMQ connection, writing them into the
  *  provided export buffer.
  *
@@ -325,7 +328,8 @@ int publish_cc_batch_on_mediator_liid_RMQ_queue(
  *          1 if at least one CC was consumed successfully.
  */
 int consume_mediator_cc_messages(amqp_connection_state_t state,
-        export_buffer_t *buf, int maxread, uint64_t *last_deliv);
+        export_buffer_t *buf, int maxread, uint64_t *last_deliv,
+        openli_stat_counter_cb count_cb, void *count_cb_data);
 
 /** Consumes IRI records using an RMQ connection, writing them into the
  *  provided export buffer.
@@ -345,7 +349,8 @@ int consume_mediator_cc_messages(amqp_connection_state_t state,
  *          1 if at least one IRI was consumed successfully.
  */
 int consume_mediator_iri_messages(amqp_connection_state_t state,
-        export_buffer_t *buf, int maxread, uint64_t *last_deliv);
+        export_buffer_t *buf, int maxread, uint64_t *last_deliv,
+        openli_stat_counter_cb count_cb, void *count_cb_data);
 
 /** Consumes raw IP packets using an RMQ connection, writing them into the
  *  provided export buffer.
@@ -366,9 +371,6 @@ int consume_mediator_iri_messages(amqp_connection_state_t state,
  */
 int consume_mediator_rawip_messages(amqp_connection_state_t state,
         export_buffer_t *buf, int maxread, uint64_t *last_deliv);
-
-typedef int (*openli_rawip_handler_cb)(const uint8_t *record,
-        uint32_t record_len, void *userdata); 
 
 /** Alternative to consume_mediator_rawip_messages that uses a user-provided
  *  callback function to handle raw IP records rather than the default

@@ -28,6 +28,7 @@
 #include <assert.h>
 #include "logger.h"
 #include "lea_send_thread.h"
+#include "mediator.h"
 
 /* Consume more records per RMQ round-trip. The socket send path already
  * applies a 16 MiB fairness cap, so this raises throughput without allowing
@@ -142,6 +143,26 @@ static inline void start_shutdown_timer(lea_thread_state_t *state,
      */
     foreach_liid_agency_mapping(&(state->active_liids), NULL,
             set_liid_as_unconfirmed);
+
+}
+
+static void update_consumed_stats(char *liid_key, uint16_t count, void *arg,
+        bool is_iri) {
+
+    lea_thread_state_t *state = (lea_thread_state_t *)arg;
+    liid_map_entry_t *m;
+
+    m = lookup_liid_agency_mapping(&(state->active_liids), liid_key);
+    if (!m) {
+        return;
+    }
+
+    if (is_iri) {
+        m->iris_consumed += count;
+    } else {
+        m->ccs_consumed += count;
+    }
+
 
 }
 
@@ -427,7 +448,7 @@ static int consume_available_rmq_records(handover_t *ho,
     if (ho->handover_type == HANDOVER_HI3) {
         r = consume_mediator_cc_messages(ho->rmq_consumer,
                 &(ho->ho_state->buf), LEA_RMQ_BATCH_SIZE,
-                &(ho->ho_state->next_rmq_ack));
+                &(ho->ho_state->next_rmq_ack), update_consumed_stats, state);
         if (r < 0) {
             reset_handover_rmq(ho);
             logger(LOG_INFO, "OpenLI Mediator: error while consuming CC messages from internal queue by agency %s", state->agencyid);
@@ -438,7 +459,7 @@ static int consume_available_rmq_records(handover_t *ho,
     } else if (ho->handover_type == HANDOVER_HI2) {
         r = consume_mediator_iri_messages(ho->rmq_consumer,
                 &(ho->ho_state->buf), LEA_RMQ_BATCH_SIZE,
-                &(ho->ho_state->next_rmq_ack));
+                &(ho->ho_state->next_rmq_ack), update_consumed_stats, state);
         if (r < 0) {
             reset_handover_rmq(ho);
             logger(LOG_INFO, "OpenLI Mediator: error while consuming IRI messages from internal queue by agency %s", state->agencyid);
@@ -522,8 +543,10 @@ int agency_thread_action_rmqcheck_timer(lea_thread_state_t *state,
         openli_epoll_ev_t *mev) {
     halt_openli_timer(mev);
     /* service RMQ connections */
-    check_handover_rmq_status(state->agency.hi2, state->agencyid);
-    check_handover_rmq_status(state->agency.hi3, state->agencyid);
+    check_handover_rmq_status(state->agency.hi2, state->agencyid,
+            update_consumed_stats, state);
+    check_handover_rmq_status(state->agency.hi3, state->agencyid,
+            update_consumed_stats, state);
 
     /* Remove any empty LIID queues that have been withdrawn */
     foreach_liid_agency_mapping(&(state->active_liids),
@@ -537,6 +560,70 @@ int agency_thread_action_rmqcheck_timer(lea_thread_state_t *state,
     return 1;
 }
 
+static int reset_latest_record_counts(liid_map_entry_t *m, void *arg UNUSED) {
+    m->last_logged_iris_consumed = m->iris_consumed;
+    m->last_logged_ccs_consumed = m->ccs_consumed;
+    return 0;
+}
+
+static int log_agency_liid_stats(liid_map_entry_t *m, void *arg) {
+    lea_thread_state_t *state = (lea_thread_state_t *)arg;
+
+    uint64_t delta_iris_consumed, delta_ccs_consumed;
+
+
+    delta_iris_consumed = m->iris_consumed - m->last_logged_iris_consumed;
+    delta_ccs_consumed = m->ccs_consumed - m->last_logged_ccs_consumed;
+
+    if (delta_iris_consumed == 0 && delta_ccs_consumed == 0) {
+        return 0;
+    }
+
+    logger(LOG_INFO, "OpenLI Mediator: Intercept records for LIID %s destined for agency %s in the last %u seconds",
+            m->liid, state->agencyid, state->record_count_frequency);
+    logger(LOG_INFO, "LEA Send %s:%s: IRI rx=%lu (%lu)",
+            m->liid, state->agencyid, delta_iris_consumed, m->iris_consumed);
+    logger(LOG_INFO, "LEA Send %s:%s: CC rx=%lu (%lu)",
+            m->liid, state->agencyid, delta_ccs_consumed, m->ccs_consumed);
+
+    m->last_logged_iris_consumed = m->iris_consumed;
+    m->last_logged_ccs_consumed = m->ccs_consumed;
+    return 0;
+}
+
+/** Saves the current intercept record counters for each LIID into the
+ *  global stat counters for the mediator instance.
+ *
+ *  @param state        The state object for this LEA send thread
+ *  @param mev          The mediator epoll timer event that fired to trigger
+ *                      this function being called
+ *
+ *  @return 0 if the triggering timer is unable to be reset, 1 otherwise.
+ */
+static int agency_thread_action_stats_timer(lea_thread_state_t *state,
+        openli_epoll_ev_t *mev) {
+    uint64_t buf_iri, buf_cc;
+
+    halt_openli_timer(mev);
+
+    foreach_liid_agency_mapping(&(state->active_liids), state,
+            log_agency_liid_stats);
+
+    buf_iri = get_buffered_amount(&(state->agency.hi2->ho_state->buf));
+    buf_cc = get_buffered_amount(&(state->agency.hi3->ho_state->buf));
+
+    if (buf_iri > 0 || buf_cc > 0) {
+        logger(LOG_INFO, "OpenLI Mediator: agency %s has handover bytes buffered for HI2: %lu", state->agencyid, buf_iri);
+        logger(LOG_INFO, "OpenLI Mediator: agency %s has handover bytes buffered for HI3: %lu", state->agencyid, buf_cc);
+    }
+
+
+    if (start_openli_timer(mev, state->record_count_frequency) < 0) {
+        logger(LOG_INFO, "OpenLI Mediator: unable to reset stat counter timer in agency thread for %s: %s", state->agencyid, strerror(errno));
+        return 0;
+    }
+    return 1;
+}
 
 /** Loops over the set of known LIIDs and withdraws any that have not been
  *  confirmed by the provisioner since it last (re-)connected.
@@ -581,6 +668,9 @@ static int agency_thread_epoll_event(lea_thread_state_t *state,
                 logger(LOG_INFO, "OpenLI Mediator: main epoll timer has failed in agency thread for %s", state->agencyid);
                 ret = 0;
             }
+            break;
+        case OPENLI_EPOLL_STATS_TIMER:
+            ret = agency_thread_action_stats_timer(state, mev);
             break;
         case OPENLI_EPOLL_RMQCHECK_TIMER:
             /* timer to perform regular RMQ "maintenance" tasks */
@@ -811,6 +901,16 @@ int read_parent_config(lea_thread_state_t *state) {
         state->internalrmqpass = NULL;
     }
     state->rmq_hb_freq = state->parentconfig->rmqconf->heartbeatFreq;
+
+    if (state->record_count_frequency !=
+            state->parentconfig->record_count_frequency) {
+        halt_openli_timer(state->statsev);
+        foreach_liid_agency_mapping(&(state->active_liids), state,
+                reset_latest_record_counts);
+        state->record_count_frequency =
+                state->parentconfig->record_count_frequency;
+        start_openli_timer(state->statsev, state->record_count_frequency);
+    }
     state->mediator_id = state->parentconfig->mediatorid;
     state->pcap_compress_level = state->parentconfig->pcap_compress_level;
     state->pcap_rotate_frequency = state->parentconfig->pcap_rotate_frequency;
@@ -904,6 +1004,14 @@ int create_agency_thread_timers(lea_thread_state_t *state) {
         return -1;
     }
 
+    state->statsev = create_openli_timer(state->epoll_fd, NULL,
+            OPENLI_EPOLL_STATS_TIMER, 0);
+    if (start_openli_timer(state->statsev, state->record_count_frequency) < 0) {
+        logger(LOG_INFO,"OpenLI Mediator: failed to add record stats timer to epoll in agency thread for %s", state->agencyid);
+        return -1;
+    }
+
+
     return 1;
 }
 
@@ -931,6 +1039,10 @@ static void publish_hi1_notification(lea_thread_state_t *state,
     }
 
     if (ndata->liid == NULL || ndata->authcc == NULL) {
+        goto freehi1;
+    }
+
+    if (ndata->notify_type < 0 || ndata->notify_type > HI1_ALARM) {
         goto freehi1;
     }
 
@@ -982,6 +1094,8 @@ static void publish_hi1_notification(lea_thread_state_t *state,
                     "OpenLI Mediator: unable to enqueue HI1 Notification PDU for %s:%s", ndata->agencyid, ndata->liid);
         }
     } else {
+        logger(LOG_INFO, "OpenLI Mediator: enqueued Intercept %s HI1 Notification PDU for %s:%s", nottype_strings[ndata->notify_type], ndata->agencyid,
+                ndata->liid);
 
         /* make sure we enable sending on the handover */
         modify_openli_fdevent(state->agency.hi2->outev,
@@ -1282,6 +1396,7 @@ threadexit:
 void destroy_agency_thread_state(lea_thread_state_t *state) {
     destroy_openli_timer(state->timerev);
     destroy_openli_timer(state->rmqhb);
+    destroy_openli_timer(state->statsev);
     destroy_openli_timer(state->shutdown_wait);
     destroy_openli_timer(state->cleanse_liids);
 
@@ -1470,7 +1585,8 @@ void mediator_disconnect_all_leas(mediator_lea_t *medleas) {
 void init_med_agency_config(mediator_lea_config_t *config,
         openli_RMQ_config_t *rmqconf, uint32_t mediatorid, char *operatorid,
         char *shortopid, char *pcapdir, char *pcaptemplate,
-        uint8_t pcapcompress, uint32_t pcaprotate) {
+        uint8_t pcapcompress, uint32_t pcaprotate,
+        uint32_t record_count_frequency) {
 
     memset(config, 0, sizeof(mediator_lea_config_t));
 
@@ -1484,6 +1600,7 @@ void init_med_agency_config(mediator_lea_config_t *config,
     }
     config->pcap_compress_level = pcapcompress;
     config->pcap_rotate_frequency = pcaprotate;
+    config->record_count_frequency = record_count_frequency;
     if (pcapdir) {
         config->pcap_dir = strdup(pcapdir);
     }
@@ -1509,7 +1626,8 @@ void init_med_agency_config(mediator_lea_config_t *config,
 void update_med_agency_config(mediator_lea_config_t *config,
         uint32_t mediatorid, char *operatorid,
         char *shortopid, char *pcapdir, char *pcaptemplate,
-        uint8_t pcapcompress, uint32_t pcaprotate) {
+        uint8_t pcapcompress, uint32_t pcaprotate,
+        uint32_t record_count_frequency) {
 
     pthread_mutex_lock(&(config->mutex));
     config->mediatorid = mediatorid;
@@ -1535,6 +1653,7 @@ void update_med_agency_config(mediator_lea_config_t *config,
         free(config->pcap_outtemplate);
     }
     config->pcap_outtemplate = strdup(pcaptemplate);
+    config->record_count_frequency = record_count_frequency;
     pthread_mutex_unlock(&(config->mutex));
 
 }

@@ -128,6 +128,10 @@ typedef struct mediator_lea_config {
     /** The frequency (in minutes) to rotate pcap files */
     uint32_t pcap_rotate_frequency;
 
+    /** The frequency at which the mediator must publish its counters for the
+     *  number of IRIs and CCs seen per LIID */
+    uint32_t record_count_frequency;
+
     /** A mutex to protect the shared config from race conditions */
     pthread_mutex_t mutex;
 } mediator_lea_config_t;
@@ -182,6 +186,10 @@ typedef struct lea_thread_state {
      */
     int rmq_hb_freq;
 
+    /** The frequency at which the thread must publish its counters for the
+     *  number of IRIs and CCs seen per LIID */
+    uint32_t record_count_frequency;
+
     /** The ID string for this agency */
     char *agencyid;
 
@@ -191,6 +199,8 @@ typedef struct lea_thread_state {
     openli_epoll_ev_t *timerev;
     /** epoll event for the RMQ maintenance timer */
     openli_epoll_ev_t *rmqhb;
+    /** epoll event for the intercept record counter timer */
+    openli_epoll_ev_t *statsev;
     /** epoll event for a timer to remove unconfirmed LIID mappings */
     openli_epoll_ev_t *cleanse_liids;
 
@@ -266,12 +276,14 @@ void mediator_disconnect_all_leas(mediator_lea_t *medleas);
  *  @param pcaptemplate     The template to use when naming pcap files
  *  @param pcapcompress     The compression level to use when writing pcap files
  *  @param pcaprotate       The frequency to rotate pcap files, in minutes
+ *  @param record_count_frequency   The frequency to dump intercept record counters, in seconds
  *
  */
 void init_med_agency_config(mediator_lea_config_t *config,
         openli_RMQ_config_t *rmqconf, uint32_t mediatorid, char *operatorid,
         char *shortopid, char *pcapdir, char *pcaptemplate,
-        uint8_t pcapcompress, uint32_t pcaprotate);
+        uint8_t pcapcompress, uint32_t pcaprotate,
+        uint32_t record_count_frequency);
 
 /** Updates the shared configuration for the LEA send threads with new values
  *
@@ -283,12 +295,14 @@ void init_med_agency_config(mediator_lea_config_t *config,
  *  @param pcaptemplate     The template to use when naming pcap files
  *  @param pcapcompress     The compression level to use when writing pcap files
  *  @param pcaprotate       The frequency to rotate pcap files, in minutes
+ *  @param record_count_frequency   The frequency to dump intercept record counters, in seconds
  *
  */
 void update_med_agency_config(mediator_lea_config_t *config,
         uint32_t mediatorid, char *operatorid,
         char *shortopid, char *pcapdir, char *pcaptemplate,
-        uint8_t pcapcompress, uint32_t pcaprotate);
+        uint8_t pcapcompress, uint32_t pcaprotate,
+        uint32_t record_count_frequency);
 
 /** Destroys the shared configuration for the LEA send threads.
  *

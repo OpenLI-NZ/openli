@@ -252,10 +252,14 @@ void reset_handover_rmq(handover_t *ho);
  *  @param ho       The handover which needs its RMQ connection checked.
  *  @param agencyid The name of the agency that the handover belongs to (for
  *                  logging purposes).
+ *  @param count_cb Callback function for incrementing the consumed record
+ *                  counters for this mediator
+ *  @param count_cb_arg     Argument to pass into the callback function
  *
  *  @return -1 if the RMQ connection was destroyed, 0 otherwise
  */
-int check_handover_rmq_status(handover_t *ho, char *agencyid);
+int check_handover_rmq_status(handover_t *ho, char *agencyid,
+        openli_stat_counter_cb count_cb, void *count_cb_arg);
 #endif
 
 // vim: set sw=4 tabstop=4 softtabstop=4 expandtab :

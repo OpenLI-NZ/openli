@@ -111,6 +111,9 @@ char *mediator_config_to_json(mediator_state_t *state) {
     json_object_object_add(jobj, "pcaprotatefreq",
             json_object_new_int64(state->pcaprotatefreq));
 
+    json_object_object_add(jobj, "recordcountfreq",
+            json_object_new_int64(state->record_count_frequency));
+
     json_object_object_add(jobj, "pcapcompress",
             json_object_new_int(state->pcapcompress));
 
@@ -381,6 +384,13 @@ static int mediator_parser(void *arg, yaml_document_t *doc UNUSED,
             logger(LOG_INFO, "OpenLI: 0 is not a valid value for the 'pcaprotatefreq' config option.");
             return -1;
         }
+    }
+
+    if (key->type == YAML_SCALAR_NODE &&
+            value->type == YAML_SCALAR_NODE &&
+            strcasecmp(keyname, "recordcountfreq") == 0) {
+        state->record_count_frequency = strtoul(
+                (char *)value->data.scalar.value, NULL, 10);
     }
 
     if (key->type == YAML_SCALAR_NODE &&

@@ -1317,6 +1317,43 @@ int consume_mediator_RMQ_producer_acks(coll_recv_t *col) {
     return 1;
 }
 
+static void update_consume_stats(amqp_envelope_t *envelope, uint16_t count,
+        openli_stat_counter_cb cb, void *cb_data, int channel) {
+
+    char liid_key[1024];
+    size_t suffix_len, klen;
+
+    if (cb == NULL || cb_data == NULL) {
+        return;
+    }
+
+    if (channel != 2 && channel != 3) {
+        return;
+    }
+
+    if (channel == 2) {
+        suffix_len = 4;
+    } else {
+        suffix_len = 3;
+    }
+
+    if (envelope->routing_key.len <= suffix_len) {
+        return;
+    }
+
+    if (envelope->routing_key.len - suffix_len >= sizeof(liid_key)) {
+        return;
+    }
+
+    klen = envelope->routing_key.len - suffix_len;
+    memcpy(liid_key, envelope->routing_key.bytes, klen);
+    liid_key[klen] = '\0';
+
+
+    cb(liid_key, count, cb_data, (channel == 2));
+
+}
+
 #define MAX_CONSUMER_REJECTIONS 10
 
 /** Consumes messages from an internal RMQ connection and writes them into
@@ -1345,7 +1382,8 @@ int consume_mediator_RMQ_producer_acks(coll_recv_t *col) {
 static int consume_mediator_liid_messages(amqp_connection_state_t state,
         export_buffer_t *buf, int maxread, int channel, uint64_t *last_deliv,
         uint8_t prependlength, openli_rawip_handler_cb rawip_cb,
-        void *rawip_cb_data) {
+        void *rawip_cb_data, openli_stat_counter_cb count_cb,
+        void *count_cb_data) {
 
     int msgread = 0;
     int rejects = 0;
@@ -1502,6 +1540,8 @@ static int consume_mediator_liid_messages(amqp_connection_state_t state,
                     amqp_destroy_envelope(&envelope);
                     return -1;
                 }
+                update_consume_stats(&envelope, count, count_cb,
+                        count_cb_data, channel);
                 *last_deliv = envelope.delivery_tag;
                 amqp_destroy_envelope(&envelope);
                 continue;
@@ -1531,6 +1571,8 @@ static int consume_mediator_liid_messages(amqp_connection_state_t state,
             return -1;
         }
 
+        update_consume_stats(&envelope, 1, count_cb, count_cb_data, channel);
+
         *last_deliv = envelope.delivery_tag;
         amqp_destroy_envelope(&envelope);
     }
@@ -1556,10 +1598,11 @@ static int consume_mediator_liid_messages(amqp_connection_state_t state,
  *          1 if at least one IRI was consumed successfully.
  */
 int consume_mediator_iri_messages(amqp_connection_state_t state,
-        export_buffer_t *buf, int maxread, uint64_t *last_deliv) {
+        export_buffer_t *buf, int maxread, uint64_t *last_deliv,
+        openli_stat_counter_cb count_cb, void *count_cb_data) {
 
     return consume_mediator_liid_messages(state, buf, maxread, 2, last_deliv,
-            0, NULL, NULL);
+            0, NULL, NULL, count_cb, count_cb_data);
 }
 
 /** Consumes CC records using an RMQ connection, writing them into the
@@ -1580,10 +1623,11 @@ int consume_mediator_iri_messages(amqp_connection_state_t state,
  *          1 if at least one CC was consumed successfully.
  */
 int consume_mediator_cc_messages(amqp_connection_state_t state,
-        export_buffer_t *buf, int maxread, uint64_t *last_deliv) {
+        export_buffer_t *buf, int maxread, uint64_t *last_deliv,
+        openli_stat_counter_cb count_cb, void *count_cb_data) {
 
     return consume_mediator_liid_messages(state, buf, maxread, 3, last_deliv,
-            0, NULL, NULL);
+            0, NULL, NULL, count_cb, count_cb_data);
 }
 
 /** Consumes raw IP packets using an RMQ connection, writing them into the
@@ -1607,7 +1651,7 @@ int consume_mediator_rawip_messages(amqp_connection_state_t state,
         export_buffer_t *buf, int maxread, uint64_t *last_deliv) {
 
     return consume_mediator_liid_messages(state, buf, maxread, 4, last_deliv,
-            1, NULL, NULL);
+            1, NULL, NULL, NULL, NULL);
 }
 
 int consume_mediator_rawip_messages_cb(amqp_connection_state_t state,
@@ -1615,7 +1659,7 @@ int consume_mediator_rawip_messages_cb(amqp_connection_state_t state,
         uint64_t *last_deliv) {
 
     return consume_mediator_liid_messages(state, NULL, maxread, 4, last_deliv,
-            1, cb, userdata);
+            1, cb, userdata, NULL, NULL);
 }
 
 /** Acknowledges messages for an RMQ connection, up to the provided

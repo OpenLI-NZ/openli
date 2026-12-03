@@ -154,6 +154,25 @@ typedef struct col_known_liid {
     col_saved_queue_t iri_queue;
     col_saved_queue_t raw_queue;
 
+    uint64_t raw_received;
+    uint64_t iris_received;
+    uint64_t ccs_received;
+    uint64_t raw_published;
+    uint64_t iris_published;
+    uint64_t ccs_published;
+    uint64_t raw_dropped;
+    uint64_t iris_dropped;
+    uint64_t ccs_dropped;
+    uint64_t last_logged_raw_received;
+    uint64_t last_logged_iris_received;
+    uint64_t last_logged_ccs_received;
+    uint64_t last_logged_raw_published;
+    uint64_t last_logged_iris_published;
+    uint64_t last_logged_ccs_published;
+    uint64_t last_logged_raw_dropped;
+    uint64_t last_logged_iris_dropped;
+    uint64_t last_logged_ccs_dropped;
+
     UT_hash_handle hh;
 } col_known_liid_t;
 
@@ -178,6 +197,9 @@ typedef struct mediator_collector_config {
 
     /** The operator ID for this mediator */
     char *operatorid;
+
+    /** The number of seconds between dumps of each record counter */
+    uint32_t record_count_frequency;
 
 } mediator_collector_config_t;
 
@@ -234,6 +256,10 @@ struct single_coll_receiver {
      *  RMQ consumers to allow heartbeats to be handled.
      */
     int rmq_hb_freq;
+
+    /** The frequency at which the thread must publish its counters for the
+     *  number of IRIs and CCs seen per LIID */
+    uint32_t record_count_frequency;
 
     /** Password to access the local RMQ instance where received records
      *  are published to so that LEA threads can read them when ready/
@@ -373,10 +399,13 @@ typedef struct mediator_collectors {
  *  @param mediatorid   The ID number of the mediator
  *  @param operatorid   The ID string of the operator whose network is
  *                      hosting this mediator
+ *  @param record_count_frequency   The frequency to report updated counters
+ *                                  of intercept records seen by this thread
  */
 void init_med_collector_config(mediator_collector_config_t *config,
         uint8_t usetls, openli_ssl_config_t *sslconf,
-        openli_RMQ_config_t *rmqconf, uint32_t mediatorid, char *operatorid);
+        openli_RMQ_config_t *rmqconf, uint32_t mediatorid, char *operatorid,
+        uint32_t record_count_frequency);
 
 /** Locks the shared collector configuration for exclusive use.
  *
@@ -402,9 +431,12 @@ void unlock_med_collector_config(mediator_collector_config_t *config);
  *  @param mediatorid   The ID number of the mediator
  *  @param operatorid   The ID string of the operator whose network is
  *                      hosting this mediator
+ *  @param record_count_frequency   The frequency to report updated counters
+ *                                  of intercept records seen by this thread
  */
 void update_med_collector_config(mediator_collector_config_t *config,
-        uint8_t usetls, uint32_t mediatorid, char *operatorid);
+        uint8_t usetls, uint32_t mediatorid, char *operatorid,
+        uint32_t record_count_frequency);
 
 /** Frees any resources allocated to the shared collector configuration.
  *

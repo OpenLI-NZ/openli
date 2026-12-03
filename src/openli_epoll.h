@@ -137,6 +137,9 @@ enum {
     /** Messages are available to read from rabbitMQ for a particular
      *  mediator handover */
     OPENLI_EPOLL_HANDOVER_RMQ,
+
+    /** Timer for emitting intercept record counters */
+    OPENLI_EPOLL_STATS_TIMER,
 };
 
 /** Starts an existing timer and adds it to the global epoll event set.
