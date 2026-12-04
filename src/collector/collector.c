@@ -1277,9 +1277,13 @@ static void handle_sctp_data_chunks(colthread_local_t *loc,
 
         if (*sccp == 0x09) {
             data_offset = 5 + sccp[4];
-        } else if (*sccp == 0x11) {
+        } else if (*sccp == 0x11 && sccp_len >= 6) {
             data_offset = 6 + sccp[5];
         } else {
+            continue;
+        }
+
+        if (data_offset >= sccp_len) {
             continue;
         }
 
@@ -1304,9 +1308,12 @@ static void handle_sctp_data_chunks(colthread_local_t *loc,
         if (tcap[0] == 0x62 || tcap[0] == 0x64 || tcap[0] == 0x65) {
             uint8_t tag, tag_len, i;
             while (p < tcap + tcap_len) {
+                if (p + 2 > tcap + tcap_len) {
+                    break;
+                }
+
                 tag = *p;
                 tag_len = *(p + 1);
-
                 p += 2;
 
                 // begin, continue == match OTID
@@ -1323,6 +1330,9 @@ static void handle_sctp_data_chunks(colthread_local_t *loc,
                    }
                 }
 
+                if (p + tag_len > tcap + tcap_len) {
+                    break;
+                }
                 p += tag_len;
             }
         }

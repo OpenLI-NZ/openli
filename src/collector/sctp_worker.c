@@ -89,6 +89,9 @@ static inline gsm_invoke_saved_t *get_available_invoke_slot(
 
     int i, freeidx = -1;
 
+    if (tx == NULL) {
+        return NULL;
+    }
     if (invokeid >= 0xFF) {
         return NULL;
     }
@@ -349,7 +352,7 @@ static uint8_t *parse_sccp_for_tcap_tids(uint8_t *sccp, uint16_t len,
         data_offset = 5 + sccp[4];
         called_offset = 3 + sccp[2];
         calling_offset = 4 + sccp[3];
-    } else if ((*sccp) == 0x11) {
+    } else if ((*sccp) == 0x11 && len >= 6) {
         data_offset = 6 + sccp[5];
         called_offset = 4 + sccp[3];
         calling_offset = 5 + sccp[4];
@@ -360,9 +363,22 @@ static uint8_t *parse_sccp_for_tcap_tids(uint8_t *sccp, uint16_t len,
     if (data_offset >= len) {
         return NULL;
     }
+    if (called_offset >= len) {
+        return NULL;
+    }
+    if (calling_offset >= len) {
+        return NULL;
+    }
 
     called_len = sccp[called_offset - 1];
     calling_len = sccp[calling_offset - 1];
+
+    if (called_offset + called_len >= len) {
+        return NULL;
+    }
+    if (calling_offset + calling_len >= len) {
+        return NULL;
+    }
 
     /* the -1 is important here because the offsets are relative to the
      * position of the byte where the offset is stored -- so the difference
@@ -461,6 +477,12 @@ uint8_t *parse_m3ua_header_for_sccp(uint8_t *m3ua, uint16_t len,
         tag = ntohs(*ptr);
         ptr++;
         tvlen = ntohs(*ptr);
+        if (tvlen < 4) {
+            break;
+        }
+        if (offset + tvlen > len) {
+            break;
+        }
         ptr++;
 
         if (tag == 0x0210) {
@@ -1040,16 +1062,18 @@ static int sctp_worker_process_sync_thread_message(openli_sctp_worker_t *sctp) {
 
 #define SAVE_INVOKE \
     tx = lookup_gsm_transaction(sctp, otid, globaltitle, gtlen, tv.tv_sec, 1); \
-    invoke = get_available_invoke_slot(tx, invokeid); \
-    if (!invoke && tx->active_invoke_slots == 0xFF) { \
-        logger(LOG_INFO, "OpenLI: WARNING: Ran out of invoke open slots for transaction ID %u in SCTP worker %d. Transaction events may be missed.", \
-                otid, sctp->workerid); \
-    } else if (invoke) { \
-        int32_t savedid = invoke->id; \
-        if (invoke->content) free(invoke->content); \
-        memset(invoke, 0, sizeof(gsm_invoke_saved_t)); \
-        invoke->id = savedid; \
-        invoke->map_opcode = opcode; \
+    if (tx != NULL) { \
+        invoke = get_available_invoke_slot(tx, invokeid); \
+        if (!invoke && tx->active_invoke_slots == 0xFF) { \
+            logger(LOG_INFO, "OpenLI: WARNING: Ran out of invoke open slots for transaction ID %u in SCTP worker %d. Transaction events may be missed.", \
+                    otid, sctp->workerid); \
+        } else if (invoke) { \
+            int32_t savedid = invoke->id; \
+            if (invoke->content) free(invoke->content); \
+            memset(invoke, 0, sizeof(gsm_invoke_saved_t)); \
+            invoke->id = savedid; \
+            invoke->map_opcode = opcode; \
+        } \
     }
 
 #define RECALL_INVOKE \
