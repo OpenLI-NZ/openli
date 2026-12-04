@@ -272,15 +272,15 @@ int accept_provisioner_client(openli_ssl_config_t *sslconf, int epollfd,
         sslreqmessage = 1;
     }
 
-	if (!client->state) {
-    	create_prov_socket_state(client, identifier, 0, newfd,
-				successfdtype);
-	} else {
-		client->state->incoming = create_net_buffer(NETBUF_RECV, newfd,
-				client->ssl);
-		client->state->outgoing = create_net_buffer(NETBUF_SEND, newfd,
-				client->ssl);
-	}
+    if (!client->state) {
+        create_prov_socket_state(client, identifier, 0, newfd,
+                successfdtype);
+    } else {
+        client->state->incoming = create_net_buffer(NETBUF_RECV, newfd,
+                client->ssl);
+        client->state->outgoing = create_net_buffer(NETBUF_SEND, newfd,
+                client->ssl);
+    }
 
     if (sslreqmessage && push_ssl_required(client->state->outgoing) < 0) {
         close(newfd);
@@ -299,10 +299,11 @@ int accept_provisioner_client(openli_ssl_config_t *sslconf, int epollfd,
 
     /* Add fd to epoll */
     ev.data.ptr = (void *)client->commev;
-    ev.events = EPOLLIN | EPOLLRDHUP;
 
     if (sslreqmessage) {
-        ev.events |= EPOLLOUT;
+        ev.events = EPOLLOUT | EPOLLRDHUP;
+    } else {
+        ev.events = EPOLLIN | EPOLLRDHUP;
     }
 
     if (epoll_ctl(epollfd, EPOLL_CTL_ADD, client->commev->fd, &ev) < 0) {

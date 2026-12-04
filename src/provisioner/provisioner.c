@@ -1530,6 +1530,10 @@ static int receive_collector(provision_state_t *state, prov_epoll_ev_t *pev) {
     uint8_t justauthed = 0;
     int r;
 
+    if (pev->client->lastsslerror == 1) {
+        return 0;
+    }
+
     do {
         msgtype = receive_net_buffer(cs->incoming, &msgbody, &msglen,
                 &internalid);
@@ -1722,6 +1726,12 @@ static int transmit_socket(provision_state_t *state, prov_epoll_ev_t *pev) {
     if (ret == 0) {
         /* No more outstanding data, remove EPOLLOUT event */
         ev.data.ptr = pev;
+
+        if (pev->client->lastsslerror == 1) {
+            // we sent the message to the client to tell them that SSL is
+            // required, now we can drop the client entirely
+            return -1;
+        }
         ev.events = EPOLLIN | EPOLLRDHUP;
 
         if (epoll_ctl(state->epoll_fd, EPOLL_CTL_MOD, pev->fd, &ev) == -1) {
@@ -2108,11 +2118,10 @@ static int check_epoll_fd(provision_state_t *state, struct epoll_event *ev) {
         case PROV_EPOLL_COLLECTOR:
             if (ev->events & EPOLLRDHUP) {
                 ret = -1;
+            } else if (ev->events & EPOLLOUT) {
+                ret = transmit_socket(state, pev);
             } else if (ev->events & EPOLLIN) {
                 ret = receive_collector(state, pev);
-            }
-            else if (ev->events & EPOLLOUT) {
-                ret = transmit_socket(state, pev);
             } else {
                 ret = -1;
             }
