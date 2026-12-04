@@ -734,7 +734,7 @@ char *parse_iprange_string(char *ipr_str) {
         /* No slash, so assume /32 or /128 */
         int rlen = strlen(ipr_str) + 5;   /* '/128' + nul */
         parsed = (char *)calloc(1, rlen);
-        snprintf(parsed, rlen - 1, "%s/%u", ipr_str,
+        snprintf(parsed, rlen, "%s/%u", ipr_str,
                 family == AF_INET ? 32 : 128);
 
     } else {
