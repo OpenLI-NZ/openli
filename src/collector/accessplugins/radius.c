@@ -979,6 +979,10 @@ static radius_user_t *add_user_identity(uint8_t att_type, uint8_t *att_val,
     user_identity_method_t method = USER_IDENT_MAX;
     PWord_t pval;
 
+    if (raddata->muser_count >= USER_IDENT_MAX) {
+        return NULL;
+    }
+
     if (att_type == RADIUS_ATTR_USERNAME) {
         memcpy(userkey, "raduser-", 8);
         keyrem -= 8;

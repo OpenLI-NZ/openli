@@ -251,6 +251,22 @@ static void reset_parsed_pkt(gtp_parsed_t *parsed) {
                 *(uint64_t *)(serverid + 8), teid); \
     }
 
+static inline void gtp_free_ie_list(gtp_infoelem_t *ies) {
+
+    gtp_infoelem_t *ie, *tmp;
+
+    ie = ies;
+
+    while (ie) {
+        tmp = ie;
+        ie = ie->next;
+        if (tmp->iecontent) {
+            free(tmp->iecontent);
+        }
+        free(tmp);
+    }
+}
+
 static void gtp_init_plugin_data(access_plugin_t *p) {
 
     gtp_global_t *glob;
@@ -262,9 +278,18 @@ static void gtp_init_plugin_data(access_plugin_t *p) {
     p->plugindata = (void *)glob;
 }
 
-static inline void destroy_gtp_session(gtp_session_t *sess) {
+static inline void destroy_gtp_session(gtp_global_t *glob,
+        gtp_session_t *sess) {
+    Word_t indexnum;
+    PWord_t pval;
+    int rc;
+
     if (!sess) {
         return;
+    }
+
+    if (sess->pdpaddrs) {
+        free(sess->pdpaddrs);
     }
 
     if (sess->sessid) {
@@ -302,23 +327,26 @@ static inline void destroy_gtp_session(gtp_session_t *sess) {
         free(sess->saved.msisdn);
     }
 
-    free(sess);
-}
+    indexnum = 0;
+    JLF(pval, glob->saved_packets, indexnum);
+    while (pval) {
+        gtp_saved_pkt_t *pkt = (gtp_saved_pkt_t *)(*pval);
 
-static inline void gtp_free_ie_list(gtp_infoelem_t *ies) {
-
-    gtp_infoelem_t *ie, *tmp;
-
-    ie = ies;
-
-    while (ie) {
-        tmp = ie;
-        ie = ie->next;
-        if (tmp->iecontent) {
-            free(tmp->iecontent);
+        if (pkt->matched_session == sess) {
+            if (pkt->ipcontent) {
+                free(pkt->ipcontent);
+            }
+            if (pkt->endpoint_ip) {
+                free(pkt->endpoint_ip);
+            }
+            gtp_free_ie_list(pkt->ies);
+            JLD(rc, glob->saved_packets, pkt->reqid);
+            free(pkt);
         }
-        free(tmp);
+        JLN(pval, glob->saved_packets, indexnum);
     }
+
+    free(sess);
 }
 
 static void gtp_destroy_plugin_data(access_plugin_t *p) {
@@ -341,7 +369,7 @@ static void gtp_destroy_plugin_data(access_plugin_t *p) {
         GEN_SESSID((char *)altid, sess->serveripfamily, sess->serverid,
                 sess->control_teid[1]);
         JSLD(rc, glob->session_map, altid);
-        destroy_gtp_session(sess);
+        destroy_gtp_session(glob, sess);
         JSLN(pval, glob->session_map, index);
     }
     JSLFA(res, glob->session_map);
@@ -702,9 +730,15 @@ static int walk_gtpv1_ies(gtp_parsed_t *parsedpkt, uint8_t *ptr, uint32_t rem,
         if (ietype & 0x80) {
             /* IE is a TLV IE */
             ielen = ntohs(*((uint16_t *)(ptr + 1)));
+            if (rem < (uint32_t)(ielen + 3)) {
+                break;
+            }
         } else {
             /* IE is a TV IE */
             ielen = gtpv1_lookup_ielen(ietype);
+            if (rem < (uint32_t)(ielen + 1)) {
+                break;
+            }
         }
 
         if (ielen == 0) {
@@ -777,6 +811,14 @@ static void walk_gtpv2_ies(gtp_parsed_t *parsedpkt, uint8_t *ptr, uint32_t rem,
 
         ietype = *ptr;
         ielen = ntohs(*((uint16_t *)(ptr + 1)));
+
+        if (rem < (uint32_t)(ielen + 4)) {
+            break;
+        }
+
+        if (used + 4 + ielen > gtplen) {
+            break;
+        }
 
         if (interesting_info_element(parsedpkt->version, ietype)) {
             gtpel = create_new_gtpv2_infoel(ietype, ielen, ptr);
@@ -1329,7 +1371,11 @@ static void extract_gtp_assigned_ip_address(gtp_saved_pkt_t *gpkt,
                 break;
             }
 
-            gsess->pdpaddrs = sess->sessionips;
+            if (gsess->pdpaddrs) free(gsess->pdpaddrs);
+            gsess->pdpaddrs = calloc(sess->sessipcount,
+                    sizeof(internetaccess_ip_t));
+            memcpy(gsess->pdpaddrs, sess->sessionips,
+                    sizeof(internetaccess_ip_t) * sess->sessipcount);
             gsess->pdpaddrcount = sess->sessipcount;
             break;
         }
@@ -1348,7 +1394,11 @@ static void extract_gtp_assigned_ip_address(gtp_saved_pkt_t *gpkt,
                         ie->ielength - 2);
                 gsess->pdptype = htons(0x0157);
             }
-            gsess->pdpaddrs = sess->sessionips;
+            if (gsess->pdpaddrs) free(gsess->pdpaddrs);
+            gsess->pdpaddrs = calloc(sess->sessipcount,
+                    sizeof(internetaccess_ip_t));
+            memcpy(gsess->pdpaddrs, sess->sessionips,
+                    sizeof(internetaccess_ip_t) * sess->sessipcount);
             gsess->pdpaddrcount = sess->sessipcount;
             break;
         }
@@ -1834,6 +1884,9 @@ static access_session_t *gtp_update_session_state(access_plugin_t *p,
                 free(check->endpoint_ip);
             }
             gtp_free_ie_list(check->ies);
+            if (gparsed->matched_session->lastsavedpkt == check) {
+                gparsed->matched_session->lastsavedpkt = NULL;
+            }
             free(check);
             return NULL;
         } else {
@@ -2083,12 +2136,12 @@ static int gtp_create_eps_generic_iri(gtp_parsed_t *gparsed,
                     ETSILI_IPADDRESS_ASSIGNED_DYNAMIC,
                     &ipaddr);
         }
-    }
+        np = create_etsili_generic(freelist, EPSIRI_CONTENTS_PDP_ADDRESS,
+                sizeof(etsili_ipaddress_t), (uint8_t *)&ipaddr);
+        HASH_ADD_KEYPTR(hh, *params, &(np->itemnum), sizeof(np->itemnum),
+                np);
 
-    np = create_etsili_generic(freelist, EPSIRI_CONTENTS_PDP_ADDRESS,
-            sizeof(etsili_ipaddress_t), (uint8_t *)&ipaddr);
-    HASH_ADD_KEYPTR(hh, *params, &(np->itemnum), sizeof(np->itemnum),
-            np);
+    }
 
     np = create_etsili_generic(freelist, EPSIRI_CONTENTS_PDPTYPE,
             sizeof(uint16_t), (uint8_t *)&(gsess->pdptype));
@@ -2279,12 +2332,12 @@ static int gtp_create_umts_generic_iri(gtp_parsed_t *gparsed,
                     ETSILI_IPADDRESS_ASSIGNED_DYNAMIC,
                     &ipaddr);
         }
-    }
+        np = create_etsili_generic(freelist, UMTSIRI_CONTENTS_PDP_ADDRESS,
+                sizeof(etsili_ipaddress_t), (uint8_t *)&ipaddr);
+        HASH_ADD_KEYPTR(hh, *params, &(np->itemnum), sizeof(np->itemnum),
+                np);
 
-    np = create_etsili_generic(freelist, UMTSIRI_CONTENTS_PDP_ADDRESS,
-            sizeof(etsili_ipaddress_t), (uint8_t *)&ipaddr);
-    HASH_ADD_KEYPTR(hh, *params, &(np->itemnum), sizeof(np->itemnum),
-            np);
+    }
 
     np = create_etsili_generic(freelist, UMTSIRI_CONTENTS_PDPTYPE,
             sizeof(uint16_t), (uint8_t *)&(gsess->pdptype));
@@ -2773,7 +2826,7 @@ static void gtp_destroy_session_data(access_plugin_t *p UNUSED,
             GEN_SESSID((char *)altid, gtpsess->serveripfamily,
                     gtpsess->serverid, gtpsess->control_teid[1]);
             JSLD(rc, glob->session_map, altid);
-            destroy_gtp_session(gtpsess);
+            destroy_gtp_session(glob, gtpsess);
         }
     }
 
