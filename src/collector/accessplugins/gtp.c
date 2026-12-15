@@ -143,6 +143,7 @@ typedef struct gtp_session {
     session_state_t current;
 
     uint64_t last_reqid;
+    uint32_t last_seqno;
     uint8_t last_reqtype;
     session_state_t savedoldstate;
     session_state_t savednewstate;
@@ -1220,6 +1221,7 @@ static user_identity_t *gtp_get_userid(access_plugin_t *p, void *parsed,
     gtp_session_t *sess;
     PWord_t pval;
     user_identity_t *uids;
+    int rcint;
 
     if (glob == NULL || gparsed == NULL) {
         return NULL;
@@ -1240,7 +1242,32 @@ static user_identity_t *gtp_get_userid(access_plugin_t *p, void *parsed,
     JSLG(pval, glob->session_map, sessid);
 
     if (pval) {
-        gparsed->matched_session = (gtp_session_t *)(*pval);
+        gtp_session_t *matched = (gtp_session_t *)(*pval);
+
+        if (gparsed->msgtype == GTPV2_CREATE_SESSION_REQUEST ||
+                gparsed->msgtype == GTPV1_CREATE_PDP_CONTEXT_REQUEST) {
+            // is it a reuse of a session key, or is this a retransmit?
+            if ((matched->current == SESSION_STATE_NEW ||
+                    matched->current == SESSION_STATE_AUTHING) &&
+                    gparsed->seqno == matched->last_seqno) {
+                // just a retransmit
+                gparsed->matched_session = matched;
+
+            } else {
+                // different session with the same TEID
+                JSLD(rcint, glob->session_map, sessid);
+                if (matched->altsessid) {
+                    JSLD(rcint, glob->session_map,
+                            (uint8_t *)matched->altsessid);
+                }
+                if (matched->refcount <= 0) {
+                    destroy_gtp_session(glob, matched);
+                }
+                goto newsession;
+            }
+        } else {
+            gparsed->matched_session = matched;
+        }
 
         if (gparsed->matched_session->idstr_msisdn_len == 0 &&
                 gparsed->msisdn[0] != '\0') {
@@ -1252,7 +1279,7 @@ static user_identity_t *gtp_get_userid(access_plugin_t *p, void *parsed,
                 gparsed->matched_session->defaultbearer = gparsed->bearerid;
             }
         }
-
+        gparsed->matched_session->last_seqno = gparsed->seqno;
         uids = copy_identifiers(gparsed, numberids);
         return uids;
     }
@@ -1303,6 +1330,7 @@ static user_identity_t *gtp_get_userid(access_plugin_t *p, void *parsed,
         return NULL;
     }
 
+newsession:
     sess = calloc(1, sizeof(gtp_session_t));
     sess->sessid = strdup((char *)sessid);
     sess->current = SESSION_STATE_NEW;
@@ -1316,6 +1344,7 @@ static user_identity_t *gtp_get_userid(access_plugin_t *p, void *parsed,
     memcpy(sess->serverid, gparsed->serverid, 16);
     sess->tunnel_endpoints[0] = strdup(gparsed->tunnel_endpoint);
     sess->serveripfamily = gparsed->serveripfamily;
+    sess->last_seqno = gparsed->seqno;
 
     JSLI(pval, glob->session_map, (unsigned char *)sess->sessid);
     *pval = (Word_t)sess;
@@ -1544,14 +1573,26 @@ static void create_alt_session_entry(gtp_global_t *glob,
 static inline void add_new_session_teids(access_session_t *sess,
         gtp_session_t *gsess) {
 
+
+    if (sess->gtp_tunnel_endpoints[0]) {
+        free(sess->gtp_tunnel_endpoints[0]);
+        sess->gtp_tunnel_endpoints[0] = NULL;
+    }
+
+    if (sess->gtp_tunnel_endpoints[1]) {
+        free(sess->gtp_tunnel_endpoints[1]);
+        sess->gtp_tunnel_endpoints[1] = NULL;
+    }
+    if (gsess->tunnel_endpoints[0]) {
+        sess->gtp_tunnel_endpoints[0] = strdup(gsess->tunnel_endpoints[0]);
+    }
+    if (gsess->tunnel_endpoints[1]) {
+        sess->gtp_tunnel_endpoints[1] = strdup(gsess->tunnel_endpoints[1]);
+    }
+
     sess->teids[0] = gsess->data_teid[0];
     sess->teids[1] = gsess->data_teid[1];
-    sess->gtp_tunnel_endpoints[0] = gsess->tunnel_endpoints[0];
-    sess->gtp_tunnel_endpoints[1] = gsess->tunnel_endpoints[1];
     sess->gtp_version = gsess->gtpversion;
-
-    gsess->tunnel_endpoints[0] = NULL;
-    gsess->tunnel_endpoints[1] = NULL;
     sess->identifier_type |= OPENLI_ACCESS_SESSION_TEID;
 
 }
@@ -1680,6 +1721,7 @@ static inline access_session_t *find_matched_session(access_plugin_t *p,
     if (!thissess) {
         thissess = create_access_session(p, match->sessid,
                 strlen(match->sessid));
+        thissess->statedata = match;
         thissess->cin = assign_gtp_cin(match->control_teid[0]);
         match->cin = thissess->cin;
         if (incr_refcount) {
@@ -1731,6 +1773,20 @@ static access_session_t *gtp_update_session_state(access_plugin_t *p,
          */
         thissess = find_matched_session(p, sesslist, gparsed->matched_session,
                 incr_refcount);
+        if (thissess && gparsed->action == ACCESS_ACTION_ACCEPT) {
+            if (thissess->sessipcount == 0 &&
+                    gparsed->matched_session->pdpaddrcount > 0) {
+                thissess->sessionips = calloc(
+                        gparsed->matched_session->pdpaddrcount,
+                        sizeof(internetaccess_ip_t));
+                memcpy(thissess->sessionips, gparsed->matched_session->pdpaddrs,
+                        sizeof(internetaccess_ip_t) *
+                        gparsed->matched_session->pdpaddrcount);
+                thissess->sessipcount = gparsed->matched_session->pdpaddrcount;
+            }
+            add_new_session_teids(thissess, gparsed->matched_session);
+        }
+
         *oldstate = gparsed->matched_session->savedoldstate;
         *action = gparsed->action;
         *newstate = gparsed->matched_session->savednewstate;
@@ -2817,15 +2873,18 @@ static void gtp_destroy_session_data(access_plugin_t *p UNUSED,
     int rc;
     unsigned char altid[64];
 
-    JSLG(pval, glob->session_map, sess->sessionid);
-    if (pval != NULL) {
-        gtpsess = (gtp_session_t *)(*pval);
+    gtpsess = (gtp_session_t *)sess->statedata;
+
+    if (gtpsess) {
         gtpsess->refcount --;
         if (gtpsess->refcount <= 0) {
-            JSLD(rc, glob->session_map, (uint8_t *)gtpsess->sessid);
-            GEN_SESSID((char *)altid, gtpsess->serveripfamily,
-                    gtpsess->serverid, gtpsess->control_teid[1]);
-            JSLD(rc, glob->session_map, altid);
+            JSLG(pval, glob->session_map, sess->sessionid);
+            if (pval != NULL && *pval == (Word_t)gtpsess) {
+                JSLD(rc, glob->session_map, (uint8_t *)gtpsess->sessid);
+                GEN_SESSID((char *)altid, gtpsess->serveripfamily,
+                        gtpsess->serverid, gtpsess->control_teid[1]);
+                JSLD(rc, glob->session_map, altid);
+            }
             destroy_gtp_session(glob, gtpsess);
         }
     }
