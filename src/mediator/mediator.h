@@ -138,7 +138,7 @@ int handle_pcap_mediator_config_changes(mediator_state_t *state,
 
 int handle_tls_mediator_config_changes(mediator_state_t *state,
         openli_yaml_config_pending_updates_t *pending, char *json,
-        int *tlschanged);
+        int *tlschanged, char **oldtlsgroups);
 
 int handle_rmq_mediator_config_changes(mediator_state_t *state,
         openli_yaml_config_pending_updates_t *pending, char *json,

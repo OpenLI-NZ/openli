@@ -730,7 +730,7 @@ static int send_mediator_listen_details(mediator_state_t *state,
 static int receive_config_update(mediator_state_t *state, uint8_t *msgbody,
         uint16_t msglen) {
 
-    char *newconfig = NULL;
+    char *newconfig = NULL, *oldtlsgroups = NULL;
     int rmqchanged = 0, listenchanged = 0, opidchanged = 0, pcapchanged = 0;
     int tlschanged = 0, recfreqchanged = 0;
 
@@ -752,17 +752,36 @@ static int receive_config_update(mediator_state_t *state, uint8_t *msgbody,
             newconfig, &pcapchanged);
 
     handle_tls_mediator_config_changes(state, &(state->configupdates),
-            newconfig, &tlschanged);
+            newconfig, &tlschanged, &oldtlsgroups);
 
     handle_rmq_mediator_config_changes(state, &(state->configupdates),
             newconfig, &rmqchanged);
 
     if (tlschanged) {
-        if (state->sslconf.ctx) {
-            SSL_CTX_free(state->sslconf.ctx);
-            state->sslconf.ctx = NULL;
+        SSL_CTX *oldctx = state->sslconf.ctx;
+        state->sslconf.ctx = NULL;
+
+        if (create_ssl_context(&(state->sslconf)) < 0) {
+            logger(LOG_INFO, "OpenLI mediator: unable to create new SSL context after configuration update -- reverting to previous context. The new TLS groups were most likely invalid: %s\n", state->sslconf.tlsgroups ? state->sslconf.tlsgroups : "default");
+            if (state->sslconf.tlsgroups) {
+                free(state->sslconf.tlsgroups);
+            }
+            state->sslconf.ctx = oldctx;
+            state->sslconf.tlsgroups = oldtlsgroups;
+            oldctx = NULL;
+            oldtlsgroups = NULL;
+
+            clean_openli_yaml_config_updates(&(state->configupdates));
+            free(newconfig);
+            return -1;
         }
-        create_ssl_context(&(state->sslconf));
+
+        if (oldctx) {
+            SSL_CTX_free(oldctx);
+        }
+        if (oldtlsgroups) {
+            free(oldtlsgroups);
+        }
         mediator_disconnect_all_collectors(&(state->collector_threads));
     }
 
@@ -770,6 +789,8 @@ static int receive_config_update(mediator_state_t *state, uint8_t *msgbody,
         halt_listening_socket(state);
         if (start_collector_listener(state) < 0) {
             logger(LOG_INFO, "OpenLI Mediator: Warning, listening socket did not restart after provisioner modified our listening configuration. Will not be able to accept connections from collectors.");
+            clean_openli_yaml_config_updates(&(state->configupdates));
+            free(newconfig);
             return -1;
         }
         send_mediator_listen_details(state, 0);

@@ -225,7 +225,7 @@ rmqfail:
 
 int handle_tls_mediator_config_changes(mediator_state_t *state,
         openli_yaml_config_pending_updates_t *pending, char *json,
-        int *tlschanged) {
+        int *tlschanged, char **oldtlsgroups) {
     int ret = -1;
     struct json_tokener *tknr;
     struct json_object *parsed = NULL;
@@ -260,8 +260,10 @@ int handle_tls_mediator_config_changes(mediator_state_t *state,
                     strcmp(state->sslconf.tlsgroups, tlsgroups) != 0)) {
 
             if (state->sslconf.tlsgroups) {
-                free(state->sslconf.tlsgroups);
+                *oldtlsgroups = state->sslconf.tlsgroups;
                 state->sslconf.tlsgroups = NULL;
+            } else {
+                *oldtlsgroups = NULL;
             }
 
             if (tlsgroups) {
