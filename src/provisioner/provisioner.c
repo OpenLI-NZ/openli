@@ -2162,8 +2162,20 @@ static int check_epoll_fd(provision_state_t *state, struct epoll_event *ev) {
                         cs->ipaddr);
                 }
                 cs->log_allowed = 0;
-                disconnect_provisioner_client(state->epoll_fd, pev->client,
-                        cs->ipaddr);
+                if (cs->trusted == 0 || cs->parent == NULL) {
+                    prov_client_t *client;
+
+                    HASH_FIND(hh, state->pendingclients, cs->ipaddr,
+                            strlen(cs->ipaddr), client);
+                    if (client) {
+                        HASH_DELETE(hh, state->pendingclients, client);
+                    }
+                    destroy_provisioner_client(state->epoll_fd, pev->client,
+                            cs->ipaddr);
+                } else {
+                    disconnect_provisioner_client(state->epoll_fd, pev->client,
+                            cs->ipaddr);
+                }
             }
             break;
         case PROV_EPOLL_FD_TIMER:
