@@ -3231,27 +3231,33 @@ int modify_mediator_configuration(update_con_info_t *cinfo,
             ret = -1;
             goto endjsonparse;
         }
-    }
-    EXTRACT_JSON_STRING_PARAM("configuration", "config JSON",
-            optsjson.config, jsonconfig, &parseerr, true);
+        EXTRACT_JSON_STRING_PARAM("configuration", "config JSON",
+                optsjson.config, jsonconfig, &parseerr, true);
 
-    if (parseerr) {
-        goto endjsonparse;
-    }
-    if (announce_configuration_update_to_mediator(state, thismed,
-            jsonconfig) < 0) {
-        snprintf(cinfo->answerstring, 4096,
-                "%s <p>Failed to update configuration for mediator: %u. %s",
-                update_failure_page_start, medid,
-                update_failure_page_end);
-        ret = -1;
-    } else {
-        mergedjson = merge_json_objects(thismed->jsonconfig, jsonconfig);
-        if (thismed->jsonconfig) {
-            free(thismed->jsonconfig);
+        if (parseerr) {
+            goto endjsonparse;
         }
-        thismed->jsonconfig = mergedjson;
-        update_mediator_client_row(state, thismed);
+        if (announce_configuration_update_to_mediator(state, thismed,
+                jsonconfig) < 0) {
+            snprintf(cinfo->answerstring, 4096,
+                    "%s <p>Failed to update configuration for mediator: %u. %s",
+                    update_failure_page_start, medid,
+                    update_failure_page_end);
+            ret = -1;
+        } else {
+            mergedjson = merge_json_objects(thismed->jsonconfig, jsonconfig);
+            if (thismed->jsonconfig) {
+                free(thismed->jsonconfig);
+            }
+            thismed->jsonconfig = mergedjson;
+            update_mediator_client_row(state, thismed);
+        }
+    } else {
+        cinfo->answercode = MHD_HTTP_BAD_REQUEST;
+        snprintf(cinfo->answerstring, 4096,
+                "%s <p>PUT was sent to the mediators/ endpoint but the 'configuration' field is either absent or malformed. %s",
+                update_failure_page_start, update_failure_page_end);
+        ret = -1;
     }
 
 endjsonparse:
@@ -3354,28 +3360,34 @@ int modify_collector_configuration(update_con_info_t *cinfo,
                 goto endjsonparse;
             }
         }
-    }
 
-    EXTRACT_JSON_STRING_PARAM("configuration", "config JSON",
-            optsjson.config, jsonconfig, &parseerr, true);
+        EXTRACT_JSON_STRING_PARAM("configuration", "config JSON",
+                optsjson.config, jsonconfig, &parseerr, true);
 
-    if (parseerr) {
-        goto endjsonparse;
-    }
-    if (announce_configuration_update_to_collector(state, thiscol,
-            jsonconfig) < 0) {
-        snprintf(cinfo->answerstring, 4096,
-                "%s <p>Failed to update configuration for collector: %s. %s",
-                update_failure_page_start, uuid,
-                update_failure_page_end);
-        ret = -1;
-    } else {
-        mergedjson = merge_json_objects(thiscol->jsonconfig, jsonconfig);
-        if (thiscol->jsonconfig) {
-            free(thiscol->jsonconfig);
+        if (parseerr) {
+            goto endjsonparse;
         }
-        thiscol->jsonconfig = mergedjson;
-        update_collector_client_row(state, thiscol);
+        if (announce_configuration_update_to_collector(state, thiscol,
+                jsonconfig) < 0) {
+            snprintf(cinfo->answerstring, 4096,
+                    "%s <p>Failed to update configuration for collector: %s. %s",
+                    update_failure_page_start, uuid,
+                    update_failure_page_end);
+            ret = -1;
+        } else {
+            mergedjson = merge_json_objects(thiscol->jsonconfig, jsonconfig);
+            if (thiscol->jsonconfig) {
+                free(thiscol->jsonconfig);
+            }
+            thiscol->jsonconfig = mergedjson;
+            update_collector_client_row(state, thiscol);
+        }
+    } else {
+        cinfo->answercode = MHD_HTTP_BAD_REQUEST;
+        snprintf(cinfo->answerstring, 4096,
+                "%s <p>PUT was sent to the collectors/ endpoint but the 'configuration' field is either absent or malformed. %s",
+                update_failure_page_start, update_failure_page_end);
+        ret = -1;
     }
 
 endjsonparse:
