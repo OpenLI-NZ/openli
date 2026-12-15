@@ -238,6 +238,8 @@ static int fast_coreserver_check(colthread_local_t *loc, packet_info_t *pinfo) {
         if (fast) {
             return 1;
         }
+    } else {
+        return 1;
     }
 
     return 0;

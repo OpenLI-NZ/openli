@@ -554,7 +554,7 @@ int sockaddr_match(int family, struct sockaddr *a, struct sockaddr *b) {
         return 0;
     }
 
-    if (family == AF_INET) {
+    if (family == AF_INET6) {
         struct sockaddr_in6 *s6a, *s6b;
         s6a = (struct sockaddr_in6 *)a;
         s6b = (struct sockaddr_in6 *)b;
