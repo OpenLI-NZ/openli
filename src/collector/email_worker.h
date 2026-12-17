@@ -106,6 +106,20 @@ typedef enum {
     OPENLI_SMTP_STATE_STARTTLS,
 } openli_smtp_status_t;
 
+#define MAX_SPANLIST_SIZE 2048
+
+typedef struct openli_email_buf_span {
+    size_t start;
+    size_t end;
+    uint8_t sender;
+} openli_email_buf_span_t;
+
+typedef struct openli_email_span_list {
+    openli_email_buf_span_t *spans;
+    size_t used;
+    size_t alloced;
+} openli_email_span_list_t;
+
 typedef struct openli_email_timeouts {
     uint16_t smtp;
     uint16_t imap;
@@ -203,6 +217,13 @@ void replace_email_session_clientaddr(emailsession_t *sess,
 int get_email_authentication_type(char *authmsg, const char *sesskey,
         openli_email_auth_type_t *at_code, uint8_t is_imap);
 void mask_plainauth_creds(char *mailbox, char *reencoded);
+
+uint8_t get_email_span_sender(openli_email_span_list_t *spanlist,
+        size_t offset);
+int append_email_span(openli_email_span_list_t *spanlist, size_t start,
+        size_t end, uint8_t sender);
+void compact_email_spans(openli_email_span_list_t *spanlist, size_t shift);
+void free_email_spans(openli_email_span_list_t *spanlist);
 
 email_address_set_t *is_address_interceptable(
         openli_email_worker_t *state, const char *emailaddr);

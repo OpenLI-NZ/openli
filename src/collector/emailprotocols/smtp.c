@@ -93,6 +93,8 @@ typedef struct smtpsession {
     size_t reply_start;
     uint16_t reply_code;
 
+    openli_email_span_list_t bufspans;
+
     int next_command_index;
 
     uint8_t saved_state;
@@ -160,6 +162,7 @@ void free_smtp_session_state(void *smtpstate) {
         free(smtpsess->auth_creds);
     }
 
+    free_email_spans(&(smtpsess->bufspans));
     free(smtpsess->contbuffer);
     free(smtpsess);
 
@@ -374,6 +377,14 @@ static int append_content_to_smtp_buffer(smtp_session_t *smtpsess,
         memcpy(smtpsess->contbuffer + smtpsess->contbufused,
                 "DATA\r\n", 6);
         smtpsess->contbufused += 6;
+    }
+
+    if (append_email_span(&(smtpsess->bufspans), smtpsess->contbufused,
+            smtpsess->contbufused + cap->msg_length, cap->pkt_sender) < 0) {
+        logger(LOG_INFO,
+                "OpenLI collector: unable to update email buffer spans for smtpsession %s -- either the session is too long or we've run out of memory\n",
+                smtpsess->messageid);
+        return -1;
     }
 
     memcpy(smtpsess->contbuffer + smtpsess->contbufused,
@@ -1431,6 +1442,11 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate != OPENLI_SMTP_STATE_DATA_CONTENT) {
         if ((r = find_quit_command(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_QUIT;
             sess->client_octets += 6;
             smtpsess->reply_start = smtpsess->contbufread;
@@ -1442,6 +1458,11 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate != OPENLI_SMTP_STATE_DATA_CONTENT) {
         if ((r = find_reset_command(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                return 1;
+            }
             smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_RESET;
             sess->client_octets += 6;
@@ -1455,6 +1476,7 @@ static int process_next_smtp_state(openli_email_worker_t *state,
     if (sess->currstate == OPENLI_SMTP_STATE_INIT ||
             sess->currstate == OPENLI_SMTP_STATE_EHLO_OVER) {
         if ((r = find_ehlo_start(sess, smtpsess)) == 1) {
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_EHLO;
             return 1;
         } else if (r < 0) {
@@ -1464,6 +1486,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_EHLO) {
         if ((r = find_ehlo_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                sess->currstate = smtpsess->saved_state;
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_EHLO_RESPONSE;
             sess->client_octets +=
                     (smtpsess->contbufread - smtpsess->command_start);
@@ -1476,6 +1504,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_EHLO_RESPONSE) {
         if ((r = find_ehlo_response_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_EHLO_OVER;
             sess->server_octets +=
                     (smtpsess->contbufread - smtpsess->reply_start);
@@ -1492,6 +1526,7 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_EHLO_OVER) {
         if ((r = find_mail_from(smtpsess)) == 1) {
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_MAIL_FROM;
             smtpsess->last_mail_from.command_type = SMTP_COMMAND_TYPE_MAIL_FROM;
             smtpsess->last_mail_from.command_start = smtpsess->contbufread;
@@ -1503,12 +1538,14 @@ static int process_next_smtp_state(openli_email_worker_t *state,
             return r;
         }
         if ((r = find_auth(smtpsess)) == 1) {
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_AUTH;
             return 1;
         } else if (r < 0) {
             return r;
         }
         if ((r = find_starttls(smtpsess)) == 1) {
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_STARTTLS;
             sess->client_octets += 10;
             smtpsess->reply_start = smtpsess->contbufread;
@@ -1527,6 +1564,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_AUTH) {
         if ((r = find_auth_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                sess->currstate = smtpsess->saved_state;
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_AUTH_REPLY;
             smtpsess->reply_start = smtpsess->contbufread;
             sess->client_octets +=
@@ -1548,6 +1591,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_AUTH_REPLY) {
         if ((r = find_auth_reply_code(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             add_new_smtp_reply(&(smtpsess->preambles), smtpsess->reply_start,
                     smtpsess->contbufread, smtpsess->reply_code, timestamp);
             if (smtpsess->reply_code == 334) {
@@ -1580,6 +1629,11 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_AUTH_CREDS) {
         if ((r = find_auth_creds_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_AUTH_REPLY;
             smtpsess->reply_start = smtpsess->contbufread;
             sess->client_octets +=
@@ -1602,6 +1656,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_MAIL_FROM) {
         if ((r = find_mail_from_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                sess->currstate = smtpsess->saved_state;
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_MAIL_FROM_REPLY;
             smtpsess->last_mail_from.reply_start = smtpsess->contbufread;
             sess->client_octets +=
@@ -1614,6 +1674,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_MAIL_FROM_REPLY) {
         if ((r = find_mail_from_reply_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             return mail_from_reply(state, sess, smtpsess, timestamp);
         } else if (r < 0) {
             return r;
@@ -1622,6 +1688,7 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_MAIL_FROM_OVER) {
         if ((r = find_rcpt_to(smtpsess)) == 1) {
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_RCPT_TO;
             return 1;
         } else if (r < 0) {
@@ -1638,6 +1705,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_OTHER_COMMAND) {
         if ((r = find_other_command_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                sess->currstate = smtpsess->saved_state;
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_OTHER_COMMAND_REPLY;
             smtpsess->reply_start = smtpsess->contbufread;
             sess->client_octets +=
@@ -1650,6 +1723,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_OTHER_COMMAND_REPLY) {
         if ((r = find_other_command_reply_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             return other_command_reply(state, sess, smtpsess, timestamp);
         } else if (r < 0) {
             return r;
@@ -1658,6 +1737,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_RCPT_TO) {
         if ((r = find_rcpt_to_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                sess->currstate = smtpsess->saved_state;
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_RCPT_TO_REPLY;
             smtpsess->reply_start = smtpsess->contbufread;
             sess->client_octets +=
@@ -1670,6 +1755,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_RCPT_TO_REPLY) {
         if ((r = find_rcpt_to_reply_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             return rcpt_to_reply(state, sess, smtpsess, timestamp);
         } else if (r < 0) {
             return r;
@@ -1678,16 +1769,19 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_RCPT_TO_OVER) {
         if ((r = find_rcpt_to(smtpsess)) == 1) {
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_RCPT_TO;
             /* Need to restart the loop to handle RCPT_TO state again */
             return 1;
         } else if ((r = find_data_start(smtpsess)) == 1) {
 
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_DATA_INIT_REPLY;
             sess->client_octets += 6;
             smtpsess->reply_start = smtpsess->contbufread;
             return 1;
         } else if ((r = find_mail_from(smtpsess)) == 1) {
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_MAIL_FROM;
             smtpsess->last_mail_from.command_type = SMTP_COMMAND_TYPE_MAIL_FROM;
             smtpsess->last_mail_from.command_start = smtpsess->contbufread;
@@ -1706,6 +1800,13 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_DATA_INIT_REPLY) {
         if ((r = find_data_init_reply_code(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
+
             if (smtpsess->reply_code == 354) {
                 sess->currstate = OPENLI_SMTP_STATE_DATA_CONTENT;
             } else {
@@ -1723,6 +1824,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_DATA_CONTENT) {
         if ((r = find_data_content_ending(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->command_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+                smtpsess->command_start = smtpsess->contbufread;
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_DATA_FINAL_REPLY;
             smtpsess->reply_start = smtpsess->contbufread;
             sess->client_octets +=
@@ -1735,6 +1842,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_DATA_FINAL_REPLY) {
         if ((r = find_data_final_reply_code(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             data_content_over(state, sess, smtpsess, timestamp);
             return 1;
         } else if (r < 0) {
@@ -1745,6 +1858,7 @@ static int process_next_smtp_state(openli_email_worker_t *state,
     if (sess->currstate == OPENLI_SMTP_STATE_DATA_OVER) {
         if ((r = find_mail_from(smtpsess)) == 1) {
             /* client is re-using the session to send another email? */
+            smtpsess->saved_state = sess->currstate;
             sess->currstate = OPENLI_SMTP_STATE_MAIL_FROM;
             smtpsess->last_mail_from.command_type = SMTP_COMMAND_TYPE_MAIL_FROM;
             smtpsess->last_mail_from.command_start = smtpsess->contbufread;
@@ -1761,6 +1875,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_STARTTLS) {
         if ((r = find_starttls_reply_end(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             sess->server_octets +=
                     (smtpsess->contbufread - smtpsess->reply_start);
             if (smtpsess->reply_code == 220) {
@@ -1789,6 +1909,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_RESET) {
         if ((r = find_reset_reply_code(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             if (smtpsess->saved_state == OPENLI_SMTP_STATE_INIT ||
                     smtpsess->saved_state == OPENLI_SMTP_STATE_EHLO_OVER ||
                     smtpsess->saved_state == OPENLI_SMTP_STATE_DATA_OVER) {
@@ -1813,6 +1939,12 @@ static int process_next_smtp_state(openli_email_worker_t *state,
 
     if (sess->currstate == OPENLI_SMTP_STATE_QUIT) {
         if ((r = find_quit_reply_code(smtpsess)) == 1) {
+            if (get_email_span_sender(&(smtpsess->bufspans),
+                    smtpsess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                smtpsess->reply_start = smtpsess->contbufread;
+                return 1;
+            }
             sess->currstate = OPENLI_SMTP_STATE_QUIT_REPLY;
             sess->event_time = timestamp;
             if (sess->login_sent) {

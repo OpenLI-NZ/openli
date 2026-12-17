@@ -1786,6 +1786,85 @@ email_target_set_t *is_targetid_interceptable(
     return active;
 }
 
+int append_email_span(openli_email_span_list_t *spanlist, size_t start,
+        size_t end, uint8_t sender) {
+
+    openli_email_buf_span_t *last;
+
+    if (spanlist->used == spanlist->alloced) {
+        if (spanlist->alloced >= MAX_SPANLIST_SIZE) {
+            return -1;
+        }
+
+        spanlist->spans = realloc(spanlist->spans, sizeof(openli_email_buf_span_t) * (spanlist->alloced + 8));
+        if (!spanlist->spans) {
+            return -1;
+        }
+        spanlist->alloced += 8;
+    }
+
+    if (spanlist->used > 0) {
+        last = &(spanlist->spans[spanlist->used - 1]);
+        if (last->sender == sender && last->end == start) {
+            last->end = end;
+            return 0;
+        }
+    }
+
+    last = &(spanlist->spans[spanlist->used]);
+    last->start = start;
+    last->end = end;
+    last->sender = sender;
+    spanlist->used ++;
+    return 1;
+}
+
+uint8_t get_email_span_sender(openli_email_span_list_t *spanlist,
+        size_t offset) {
+
+    size_t i;
+
+    for (i = 0; i < spanlist->used; i++) {
+        if (offset >= spanlist->spans[i].start && offset <
+                spanlist->spans[i].end) {
+            return spanlist->spans[i].sender;
+        }
+    }
+
+    return OPENLI_EMAIL_PACKET_SENDER_UNKNOWN;
+
+}
+
+void compact_email_spans(openli_email_span_list_t *spanlist, size_t shift) {
+    size_t w = 0, i;
+    for (i = 0; i < spanlist->used; i++) {
+        if (spanlist->spans[i].end <= shift) {
+            continue;
+        }
+        if (shift >= spanlist->spans[i].start) {
+            spanlist->spans[w].start = 0;
+        } else {
+            spanlist->spans[w].start = spanlist->spans[i].start - shift;
+        }
+        spanlist->spans[w].end = spanlist->spans[i].end - shift;
+        spanlist->spans[w].sender = spanlist->spans[i].sender;
+        w++;
+    }
+    spanlist->used = w;
+}
+
+void free_email_spans(openli_email_span_list_t *spanlist) {
+    if (!spanlist) {
+        return;
+    }
+
+    if (spanlist->spans) {
+        free(spanlist->spans);
+        spanlist->spans = NULL;
+    }
+    spanlist->used = 0;
+    spanlist->alloced = 0;
+}
 
 // vim: set sw=4 tabstop=4 softtabstop=4 expandtab :
 

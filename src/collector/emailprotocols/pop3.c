@@ -106,6 +106,8 @@ typedef struct pop3session {
     int seen_xclient;
     int seen_xclient_reply;
 
+    openli_email_span_list_t bufspans;
+
 } pop3_session_t;
 
 /* this is basically a direct copy of the imap version -- maybe we could
@@ -125,6 +127,13 @@ static int append_content_to_pop3_buffer(pop3_session_t *pop3sess,
         pop3sess->contbufsize += 4096;
     }
 
+    if (append_email_span(&(pop3sess->bufspans), pop3sess->contbufused,
+            pop3sess->contbufused + cap->msg_length, cap->pkt_sender) < 0) {
+        logger(LOG_INFO,
+                "OpenLI collector: unable to update email buffer spans for pop3session for mailbox %s -- either the session is too long or we've run out of memory\n",
+                pop3sess->mailbox ? pop3sess->mailbox : "UNKNOWN");
+        return -1;
+    }
     memcpy(pop3sess->contbuffer + pop3sess->contbufused,
             cap->content, cap->msg_length);
     pop3sess->contbufused += cap->msg_length;
@@ -620,6 +629,15 @@ static int handle_xclient_seen_state(emailsession_t *sess,
         return 0;
     }
     if (r == 1) {
+        if (get_email_span_sender(&(pop3sess->bufspans),
+                    pop3sess->reply_start) ==
+                OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+            if (find_next_crlf(pop3sess, pop3sess->reply_start) == 1) {
+                pop3sess->reply_start = pop3sess->contbufread;
+                return 1;
+            }
+            return 0;
+        }
         sess->currstate = OPENLI_POP3_STATE_SERVER_REPLY;
     } else {
         /* Must be a command instead? */
@@ -715,6 +733,12 @@ static int handle_client_command(emailsession_t *sess,
 
     if ((r = find_next_crlf(pop3sess, pop3sess->command_start)) <= 0) {
         return r;
+    }
+
+    if (get_email_span_sender(&(pop3sess->bufspans), pop3sess->command_start)
+            == OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+        pop3sess->command_start = pop3sess->contbufread;
+        return 1;
     }
 
     if (parse_pop3_command(pop3sess) < 0) {
@@ -878,6 +902,17 @@ static int process_next_pop3_line(openli_email_worker_t *state,
             if (r < 0) {
                 return 0;
             }
+
+            if (get_email_span_sender(&(pop3sess->bufspans),
+                    pop3sess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                if (find_next_crlf(pop3sess, pop3sess->reply_start) == 1) {
+                    pop3sess->reply_start = pop3sess->contbufread;
+                    return 1;
+                }
+                return 0;
+            }
+
             if (r == 0) {
                 sess->currstate = OPENLI_POP3_STATE_CONSUME_SERVER;
             } else {
@@ -900,6 +935,16 @@ static int process_next_pop3_line(openli_email_worker_t *state,
                 sess->currstate = OPENLI_POP3_STATE_IGNORING;
                 return -1;
             }
+            if (get_email_span_sender(&(pop3sess->bufspans),
+                    pop3sess->reply_start) ==
+                    OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+                if (find_next_crlf(pop3sess, pop3sess->reply_start) == 1) {
+                    pop3sess->reply_start = pop3sess->contbufread;
+                    return 1;
+                }
+                return 0;
+            }
+
             if (pop3sess->server_indicator == OPENLI_POP3_SERV_AUTH) {
                 sess->currstate = OPENLI_POP3_STATE_AUTH_SERVER_CONTENT;
             } else {
@@ -972,6 +1017,7 @@ void free_pop3_session_state(void *pop3state) {
     if (pop3sess->password_content) {
         free(pop3sess->password_content);
     }
+    free_email_spans(&(pop3sess->bufspans));
 
     /* Don't free 'mailbox' or 'mail_sender', as these are owned by the
      * participant list for the overall email session.

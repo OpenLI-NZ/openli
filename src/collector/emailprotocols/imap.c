@@ -143,6 +143,8 @@ typedef struct imapsession {
     struct compress_state decompress_server;
     struct compress_state decompress_client;
 
+    openli_email_span_list_t bufspans;
+
 } imap_session_t;
 
 static void init_imap_command(imap_command_t *comm) {
@@ -977,6 +979,8 @@ void free_imap_session_state(void *imapstate) {
         free(imapsess->next_command_params);
     }
 
+    free_email_spans(&(imapsess->bufspans));
+
     if (imapsess->auth_tag) {
         free(imapsess->auth_tag);
     }
@@ -1014,7 +1018,7 @@ void free_imap_session_state(void *imapstate) {
 }
 
 static int _append_content_to_imap_buffer(imap_session_t *imapsess,
-        uint8_t *content, uint32_t length) {
+        uint8_t *content, uint32_t length, uint8_t sender) {
     /* +1 to account for a null terminator */
     while (imapsess->contbufsize - imapsess->contbufused <= length + 1) {
         imapsess->contbuffer = realloc(imapsess->contbuffer,
@@ -1023,6 +1027,14 @@ static int _append_content_to_imap_buffer(imap_session_t *imapsess,
             return -1;
         }
         imapsess->contbufsize += 4096;
+    }
+
+    if (append_email_span(&(imapsess->bufspans), imapsess->contbufused,
+                imapsess->contbufused + length, sender) < 0) {
+        logger(LOG_INFO,
+                "OpenLI collector: unable to update email buffer spans for imapsession for mailbox %s -- either the session is too long or we've run out of memory\n",
+                imapsess->mailbox ? imapsess->mailbox : "UNKNOWN");
+        return -1;
     }
 
     memcpy(imapsess->contbuffer + imapsess->contbufused, content, length);
@@ -1194,7 +1206,7 @@ static int append_compressed_content_to_imap_buffer(imap_session_t *imapsess,
 
         outbytes = (cs->outbufsize - cs->outreadoffset) - cs->stream.avail_out;
         if (_append_content_to_imap_buffer(imapsess,
-            cs->outbuffer + cs->outreadoffset, outbytes) < 0) {
+            cs->outbuffer + cs->outreadoffset, outbytes, cap->pkt_sender) < 0) {
             return -1;
         }
         cs->total_out += outbytes;
@@ -1231,7 +1243,7 @@ static int append_content_to_imap_buffer(imap_session_t *imapsess,
         openli_email_captured_t *cap) {
 
     return _append_content_to_imap_buffer(imapsess, cap->content,
-            cap->msg_length);
+            cap->msg_length, cap->pkt_sender);
 }
 
 
@@ -1419,6 +1431,14 @@ static int find_command_end(emailsession_t *sess, imap_session_t *imapsess) {
         return 0;
     }
 
+    if (get_email_span_sender(&(imapsess->bufspans),
+            imapsess->next_comm_start) == OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+        imapsess->next_command_type = OPENLI_IMAP_COMMAND_NONE;
+        imapsess->next_comm_start = imapsess->contbufread;
+        imapsess->reply_start = 0;
+        return 1;
+    }
+
     ind = save_imap_command(imapsess);
     if (ind < 0) {
         return ind;
@@ -1480,6 +1500,13 @@ static int find_reply_end(openli_email_worker_t *state,
     if (r == 0) {
         return 0;
     }
+
+    if (get_email_span_sender(&(imapsess->bufspans), imapsess->next_comm_start)
+            == OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+        imapsess->next_comm_start = imapsess->contbufread;
+        return 1;
+    }
+
     sess->server_octets += (imapsess->contbufread - imapsess->next_comm_start);
 
     if ((r = save_imap_reply(imapsess, &comm)) < 0) {
@@ -1736,6 +1763,14 @@ static int read_imap_while_auth_state(emailsession_t *sess,
          */
     if (is_tagged_reply(tmp, authtag)) {
         free(tmp);
+        if (get_email_span_sender(&(imapsess->bufspans),
+                imapsess->contbufread) ==
+                OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+            imapsess->next_command_type = OPENLI_IMAP_COMMAND_NONE;
+            sess->currstate = OPENLI_IMAP_STATE_AUTHENTICATING;
+            imapsess->contbufread += pluslen;
+            return 1;
+        }
         if (imapsess->auth_type == OPENLI_EMAIL_AUTH_PLAIN) {
             int r = 0;
             char *authmsg;
@@ -1776,6 +1811,14 @@ static int read_imap_while_auth_state(emailsession_t *sess,
      */
     /* Does this begin with a '+'? This is from the server */
     if (*tmp == '+') {
+        if (get_email_span_sender(&(imapsess->bufspans),
+                imapsess->contbufread) == OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+            imapsess->next_command_type = OPENLI_IMAP_COMMAND_NONE;
+            sess->currstate = OPENLI_IMAP_STATE_AUTHENTICATING;
+            imapsess->contbufread += pluslen;
+            free(tmp);
+            return 1;
+        }
         if (imapsess->auth_type != OPENLI_EMAIL_AUTH_PLAIN) {
             sess->server_octets += pluslen;
         }
@@ -1802,6 +1845,10 @@ static int read_imap_while_idle_state(emailsession_t *sess,
     uint8_t *found = NULL;
     int idle_server_length = 0;
     int comm_start;
+    size_t search_from, i;
+    size_t range_start, done_start, seg_start, seg_end, cursor;
+    openli_email_buf_span_t *sp;
+    uint8_t dir;
 
     comm = &(imapsess->commands[imapsess->idle_command_index]);
 
@@ -1813,6 +1860,14 @@ static int read_imap_while_idle_state(emailsession_t *sess,
             return 0;
         }
 
+        if (get_email_span_sender(&(imapsess->bufspans),
+                found - imapsess->contbuffer) ==
+                OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+            if (find_next_crlf(imapsess, found - imapsess->contbuffer) == 1) {
+                return 1;
+            }
+            return 0;
+        }
         imapsess->reply_start = found - imapsess->contbuffer;
     }
 
@@ -1824,10 +1879,22 @@ static int read_imap_while_idle_state(emailsession_t *sess,
      *      of "DONE" as a separate server->client CC, then add the
      *      "DONE" as a client->server CC.
      */
+    if (imapsess->reply_start > imapsess->contbufread) {
+        search_from = imapsess->reply_start;
+    } else {
+        search_from = imapsess->contbufread;
+    }
     found = (uint8_t *)strstr((const char *)imapsess->contbuffer +
-            imapsess->reply_start, "\r\nDONE\r\n");
+            search_from, "\r\nDONE\r\n");
     if (!found) {
         return 0;
+    }
+
+    if (get_email_span_sender(&(imapsess->bufspans),
+            found - imapsess->contbuffer + 2) ==
+            OPENLI_EMAIL_PACKET_SENDER_SERVER) {
+        imapsess->contbufread = (found - imapsess->contbuffer) + 8;
+        return 1;
     }
 
     idle_server_length = (found + 2 - imapsess->contbuffer) -
@@ -1849,14 +1916,63 @@ static int read_imap_while_idle_state(emailsession_t *sess,
     comm->commbufused += (idle_server_length + 6);
     comm->commbuffer[comm->commbufused] = '\0';
 
-    add_cc_to_imap_command(comm, comm_start,
-            comm_start + idle_server_length, 0);
+    range_start = imapsess->reply_start;
+    done_start = (size_t)((found + 2) - imapsess->contbuffer);
+    cursor = range_start;
+
+    for (i = 0; i < imapsess->bufspans.used; i++) {
+        sp = &(imapsess->bufspans.spans[i]);
+
+        if (sp->end <= range_start) {
+            continue;
+        }
+        if (sp->start >= done_start) {
+            break;
+        }
+        if (sp->start >= range_start) {
+            seg_start = sp->start;
+        } else {
+            seg_start = range_start;
+        }
+
+        if (sp->end < done_start) {
+            seg_end = sp->end;
+        } else {
+            seg_end = done_start;
+        }
+
+        if (seg_start > cursor) {
+            // missing bufspan entry for some data?
+            add_cc_to_imap_command(comm, comm_start + (cursor - range_start),
+                comm_start + (seg_start - range_start), 0);
+            sess->server_octets += (seg_start - cursor);
+        }
+
+        if (sp->sender == OPENLI_EMAIL_PACKET_SENDER_CLIENT) {
+            dir = 1;
+            sess->client_octets += (seg_end - seg_start);
+        } else {
+            dir = 0;
+            sess->server_octets += (seg_end - seg_start);
+        }
+        add_cc_to_imap_command(comm, comm_start + (seg_start - range_start),
+                comm_start + (seg_end - range_start), dir);
+
+        cursor = seg_end;
+    }
+
+    if (cursor < done_start) {
+        /* not all of the content was covered by a bufspan entry? */
+        add_cc_to_imap_command(comm, comm_start + (cursor - range_start),
+                comm_start + (done_start - range_start), 0);
+        sess->server_octets += (done_start - cursor);
+    }
+
+    /* Add the CC for the final "DONE\r\n" */
     add_cc_to_imap_command(comm, comm_start + idle_server_length,
             comm_start + idle_server_length + 6, 1);
 
-    sess->server_octets += idle_server_length;
     sess->client_octets += 6;
-
     imapsess->reply_start = 0;
     sess->currstate = OPENLI_IMAP_STATE_AUTHENTICATED;
 
@@ -2223,6 +2339,7 @@ int update_imap_session_by_ingestion(openli_email_worker_t *state,
             imapsess->contbufused = rem;
             imapsess->contbufread -= min_off;
             imapsess->next_comm_start -= min_off;
+            compact_email_spans(&(imapsess->bufspans), min_off);
         }
     }
 
