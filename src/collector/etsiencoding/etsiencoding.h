@@ -167,13 +167,13 @@ int create_preencrypted_message_body(wandder_encoder_t *encoder,
                 encrypt_encode_state_t *encrypt,
                 openli_encoded_result_t *res,
                 encoded_header_template_t *hdr_tplate,
-                uint8_t *payloadbody, uint16_t bodylen,
+                uint8_t *payloadbody, uint32_t bodylen,
                 uint8_t *ipcontents, uint16_t ipclen,
                 openli_encoding_job_t *job, uint8_t restype);
 
 int create_etsi_encoded_result(openli_encoded_result_t *res,
         encoded_header_template_t *hdr_tplate,
-        uint8_t *body_content, uint16_t bodylen,
+        uint8_t *body_content, uint32_t bodylen,
         uint8_t *trailing, uint16_t traillen, uint8_t exptype, char *liid);
 
 void etsili_destroy_encrypted_templates(Pvoid_t templates);
@@ -268,7 +268,7 @@ int encrypt_aes_192_cbc(EVP_CIPHER_CTX *ctx, uint8_t *buf, uint16_t buflen,
 
 uint8_t *wrap_etsili_preencryption(encrypt_encode_state_t *encrypt,
         payload_encryption_method_t encryptmethod, uint32_t header_len,
-        uint8_t *payloadbody, uint16_t bodylen,
+        uint8_t *payloadbody, uint32_t bodylen,
         uint8_t *ipcontents, uint16_t ipclen, uint32_t *enclen);
 
 uint8_t *encrypt_payload_container_aes_192_cbc(EVP_CIPHER_CTX *ctx,

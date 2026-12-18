@@ -815,7 +815,7 @@ static int push_ipintercept_cc_exclude_groups(net_buffer_t *nb,
 static int _push_ipintercept_modify(net_buffer_t *nb, ipintercept_t *ipint) {
 
     ii_header_t hdr;
-    uint16_t totallen;
+    size_t totallen;
     int ret;
 
     /* Pre-compute our body length so we can write it in the header */
@@ -823,6 +823,12 @@ static int _push_ipintercept_modify(net_buffer_t *nb, ipintercept_t *ipint) {
         totallen = VENDMIRROR_IPINTERCEPT_BODY_LEN(ipint);
     } else {
         totallen = IPINTERCEPT_BODY_LEN(ipint);
+    }
+
+    if (totallen > 65535) {
+        logger(LOG_INFO,
+                "OpenLI: intercept announcement is too long to fit in a single message (%zu).", totallen);
+        return -1;
     }
 
     /* Push on header */
@@ -888,11 +894,16 @@ pushmodfail:
 
 static int _push_emailintercept_modify(net_buffer_t *nb, emailintercept_t *em) {
     ii_header_t hdr;
-    uint16_t totallen;
+    size_t totallen;
     int ret;
 
     /* Pre-compute our body length so we can write it in the header */
     totallen = EMAILINTERCEPT_MODIFY_BODY_LEN(em);
+    if (totallen > 65535) {
+        logger(LOG_INFO,
+                "OpenLI: intercept announcement is too long to fit in a single message (%zu).", totallen);
+        return -1;
+    }
 
     /* Push on header */
     populate_header(&hdr, OPENLI_PROTO_MODIFY_EMAILINTERCEPT, totallen, 0);
@@ -928,12 +939,17 @@ pushmodfail:
 static int _push_voipintercept_modify(net_buffer_t *nb, voipintercept_t *vint)
 {
     ii_header_t hdr;
-    uint16_t totallen;
+    size_t totallen;
     int ret;
 
     /* Pre-compute our body length so we can write it in the header */
     totallen = VOIPINTERCEPT_MODIFY_BODY_LEN(vint);
 
+    if (totallen > 65535) {
+        logger(LOG_INFO,
+                "OpenLI: intercept announcement is too long to fit in a single message (%zu).", totallen);
+        return -1;
+    }
     /* Push on header */
     populate_header(&hdr, OPENLI_PROTO_MODIFY_VOIPINTERCEPT, totallen, 0);
     if ((ret = push_generic_onto_net_buffer(nb, (uint8_t *)(&hdr),
@@ -982,13 +998,18 @@ int push_intercept_modify_onto_net_buffer(net_buffer_t *nb, void *data,
 int push_emailintercept_onto_net_buffer(net_buffer_t *nb, void *data) {
 
     ii_header_t hdr;
-    uint16_t totallen;
+    size_t totallen;
     int ret;
     emailintercept_t *em = (emailintercept_t *)data;
 
     /* Pre-compute our body length so we can write it in the header */
     totallen = EMAILINTERCEPT_BODY_LEN(em);
 
+    if (totallen > 65535) {
+        logger(LOG_INFO,
+                "OpenLI: intercept announcement is too long to fit in a single message (%zu).", totallen);
+        return -1;
+    }
     /* Push on header */
     populate_header(&hdr, OPENLI_PROTO_START_EMAILINTERCEPT, totallen, 0);
     if ((ret = push_generic_onto_net_buffer(nb, (uint8_t *)(&hdr),
@@ -1084,13 +1105,18 @@ pushwdfail:
 int push_voipintercept_onto_net_buffer(net_buffer_t *nb, void *data) {
 
     ii_header_t hdr;
-    uint16_t totallen;
+    size_t totallen;
     int ret;
     voipintercept_t *vint = (voipintercept_t *)data;
 
     /* Pre-compute our body length so we can write it in the header */
     totallen = VOIPINTERCEPT_BODY_LEN(vint);
 
+    if (totallen > 65535) {
+        logger(LOG_INFO,
+                "OpenLI: intercept announcement is too long to fit in a single message (%zu).", totallen);
+        return -1;
+    }
     /* Push on header */
     populate_header(&hdr, OPENLI_PROTO_START_VOIPINTERCEPT, totallen, 0);
     if ((ret = push_generic_onto_net_buffer(nb, (uint8_t *)(&hdr),

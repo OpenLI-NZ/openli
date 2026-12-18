@@ -556,6 +556,11 @@ static int parse_intercept_xids(intercept_common_t *common,
         }
     }
 
+    if (common->xid_count > MAX_PERINTERCEPT_XIDS) {
+        logger(LOG_INFO, "OpenLI update socket: no more than %d 'xids' are supported for a single intercept", MAX_PERINTERCEPT_XIDS);
+        goto xiderr;
+    }
+
     return 0;
 
 xiderr:
@@ -677,7 +682,7 @@ static int parse_intercept_common_json(struct json_intercept *jsonp,
     EXTRACT_JSON_INT_PARAM("outputhandovers", cepttype,
             jsonp->tomediate, common->tomediate, &parseerr, 0, 3, false);
     EXTRACT_JSON_INT_PARAM("mediator", cepttype, jsonp->mediator,
-            common->destid, &parseerr, 0, 1000000, is_new);
+            common->destid, &parseerr, 1, 1000000, is_new);
     EXTRACT_JSON_INT_PARAM("starttime", cepttype, jsonp->starttime,
             common->tostart_time, &parseerr, 0, 0xFFFFFFFF, false);
     EXTRACT_JSON_INT_PARAM("endtime", cepttype, jsonp->endtime,
@@ -2590,10 +2595,10 @@ static int parse_ipintercept_cc_exclude_groups(ipintercept_t *ipint,
     }
 
     count = json_object_array_length(groups);
-    if (count > 64) {
+    if (count > MAX_PERINTERCEPT_CCEXCLUDES) {
         snprintf(cinfo->answerstring, 4096,
-                "%s <p>An IP intercept may specify no more than 64 cc_exclude_groups. %s",
-                update_failure_page_start, update_failure_page_end);
+                "%s <p>An IP intercept may specify no more than %d cc_exclude_groups. %s",
+                update_failure_page_start, MAX_PERINTERCEPT_CCEXCLUDES, update_failure_page_end);
         return -1;
     }
 

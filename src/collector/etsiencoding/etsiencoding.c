@@ -272,7 +272,7 @@ void encode_ipaddress(wandder_encoder_t *encoder,
 
 int create_etsi_encoded_result(openli_encoded_result_t *res,
         encoded_header_template_t *hdr_tplate,
-        uint8_t *body_content, uint16_t bodylen,
+        uint8_t *body_content, uint32_t bodylen,
         uint8_t *trailing, uint16_t traillen, uint8_t exptype, char *liid) {
 
     uint8_t pspdu[108];
@@ -286,6 +286,10 @@ int create_etsi_encoded_result(openli_encoded_result_t *res,
             hdr_tplate->header_len + bodylen, liid, &preamblen);
 
     if (pspdu_len == 0) {
+        return -1;
+    }
+
+    if (pspdu_len + hdr_tplate->header_len + bodylen > UINT16_MAX) {
         return -1;
     }
 

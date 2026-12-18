@@ -554,6 +554,11 @@ static int encode_rawip(openli_encoder_t *enc, openli_encoding_job_t *job,
     liidlen = strlen(job->liid_key);
     l = htons(liidlen);
 
+    if (job->origreq->data.rawip.ipclen + (sizeof(uint16_t) + liidlen) >
+            UINT16_MAX) {
+        return -1;
+    }
+
     memset(res, 0, sizeof(openli_encoded_result_t));
 
     res->msgbody = calloc(1, sizeof(wandder_encoded_result_t));
@@ -1448,13 +1453,26 @@ static int process_job(openli_encoder_t *enc, void *socket) {
         next = enc->result_batch[found->fwd_index];
 
         if (job.origreq->type == OPENLI_EXPORT_RAW_SYNC) {
-            encode_rawip(enc, &job, &(result[next]), OPENLI_PROTO_RAWIP_SYNC);
+            if (encode_rawip(enc, &job, &(result[next]),
+                    OPENLI_PROTO_RAWIP_SYNC) < 0) {
+                destroy_encoding_job(&job, 1);
+                continue;
+            }
             x = 1;
         } else if (job.origreq->type == OPENLI_EXPORT_RAW_CC) {
-            encode_rawip(enc, &job, &(result[next]), OPENLI_PROTO_RAWIP_CC);
+            if (encode_rawip(enc, &job, &(result[next]),
+                    OPENLI_PROTO_RAWIP_CC) < 0) {
+                destroy_encoding_job(&job, 1);
+                continue;
+            }
+
             x = 1;
         } else if (job.origreq->type == OPENLI_EXPORT_RAW_IRI) {
-            encode_rawip(enc, &job, &(result[next]), OPENLI_PROTO_RAWIP_IRI);
+            if (encode_rawip(enc, &job, &(result[next]),
+                    OPENLI_PROTO_RAWIP_IRI) < 0) {
+                destroy_encoding_job(&job, 1);
+                continue;
+            }
             x = 1;
         } else {
             if ((x = encode_etsi(enc, &job, found, result, &next)) <= 0) {
@@ -1463,7 +1481,6 @@ static int process_job(openli_encoder_t *enc, void *socket) {
                     logger(LOG_INFO,
                             "OpenLI: encoder worker had an error when encoding %d record",
                             job.origreq->type);
-                    exit(-5);
                 }
 encodejoberror:
                 destroy_encoding_job(&job, 1);

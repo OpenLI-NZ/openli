@@ -698,6 +698,7 @@ static int parse_ipcc_prefix_filters(prov_intercept_conf_t *state,
             destroy_ipcc_prefix_filter(pfxflt);
         }
     }
+
     return 0;
 }
 
@@ -1258,6 +1259,15 @@ static int parse_voipintercept_list(voipintercept_t **voipints,
             free_single_voipintercept(newcept);
             continue;
         }
+
+        if (newcept->common.xid_count > MAX_PERINTERCEPT_XIDS) {
+            if (newcept->common.liid) {
+                logger(LOG_INFO, "OpenLI: VoIP intercept '%s' has too many associated XIDs, skipping.", newcept->common.liid);
+            }
+            free_single_voipintercept(newcept);
+            continue;
+        }
+
         if (newcept->common.liid != NULL && newcept->common.authcc != NULL &&
                 newcept->common.delivcc != NULL &&
                 newcept->common.authcc_len == 2 &&
@@ -1280,6 +1290,7 @@ static int parse_voipintercept_list(voipintercept_t **voipints,
             logger(LOG_INFO, "OpenLI: VOIP Intercept configuration was incomplete -- skipping.");
             free_single_voipintercept(newcept);
         }
+
     }
 
     return 0;
@@ -1457,6 +1468,14 @@ static int parse_ipintercept_list(ipintercept_t **ipints, yaml_document_t *doc,
             continue;
         }
 
+        if (newcept->cc_exclude_group_count > MAX_PERINTERCEPT_CCEXCLUDES) {
+            if (newcept->common.liid) {
+                logger(LOG_INFO,
+                        "OpenLI: IP intercept '%s' has too many IPCC exclusion groups -- skipping.", newcept->common.liid);
+            }
+            free_single_ipintercept(newcept);
+            continue;
+        }
         if (newcept->common.liid != NULL && newcept->common.authcc != NULL &&
                 newcept->common.delivcc != NULL &&
                 newcept->common.authcc_len == 2 &&
@@ -1489,6 +1508,7 @@ static int parse_ipintercept_list(ipintercept_t **ipints, yaml_document_t *doc,
             logger(LOG_INFO, "OpenLI: IP Intercept configuration was incomplete -- skipping.");
             free_single_ipintercept(newcept);
         }
+
     }
 
     return 0;

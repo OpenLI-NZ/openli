@@ -49,6 +49,9 @@
 #define DEFAULT_CLIENTDB_LOCATION "/var/lib/openli/clients.db"
 #define DEFAULT_CLIENTDB_PASS_LOCATION "/etc/openli/clientdb.phrase"
 
+#define MAX_PERINTERCEPT_XIDS 16
+#define MAX_PERINTERCEPT_CCEXCLUDES 64
+
 #ifndef MHD_SOCKET_DEFINED
 typedef int MHD_socket;
 #define MHD_SOCKET_DEFINED
