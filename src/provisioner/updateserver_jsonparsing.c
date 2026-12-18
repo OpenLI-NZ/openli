@@ -165,6 +165,10 @@ struct json_component_options {
                 snprintf(cinfo->answerstring, 4096, "%s <p>OpenLI provisioner could not parse '%s' in %s update socket message. %s", update_failure_page_start, name, uptype, update_failure_page_end); \
                 *errflag = 1; \
             } \
+        } else if (objstr != NULL && !is_valid_utf8(objstr)) { \
+            logger(LOG_INFO, "error, could not parse '%s' in %s update socket message as it was not a UTF-8 compliant value", name, uptype); \
+            snprintf(cinfo->answerstring, 4096, "%s <p>OpenLI provisioner could not parse '%s' in %s update socket message (must be a UTF-8 string). %s", update_failure_page_start, name, uptype, update_failure_page_end); \
+            *errflag = 1; \
         } else { \
             dest = strdup(objstr); \
         } \
@@ -236,6 +240,64 @@ struct json_component_options {
                 update_failure_page_start, update_failure_page_end); \
         goto agencyerr; \
     }
+
+static inline uint8_t is_valid_utf8(const char *s) {
+    const unsigned char *p = (const unsigned char *)s;
+
+    if (!p) {
+        return 0;
+    }
+
+    while (*p != '\0') {
+        if (p[0] <= 0x7F) {
+            p++;
+        } else if (p[0] >= 0xC2 && p[0] <= 0xDF) {
+            if ((p[1] & 0xC0) != 0x80) {
+                return 0;
+            }
+            p += 2;
+        } else if (p[0] == 0xE0) {
+            if (p[1] < 0xA0 || p[1] > 0xBF || (p[2] & 0xC0) != 0x80) {
+                return 0;
+            }
+            p += 3;
+        } else if ((p[0] >= 0xE1 && p[0] <= 0xEC) ||
+                p[0] ==0xEE || p[0] == 0xEF) {
+            if ((p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80) {
+                return 0;
+            }
+            p += 3;
+        } else if (p[0] == 0xED) {
+            if (p[1] < 0x80 || p[1] > 0x9F || (p[2] & 0xC0) != 0x80) {
+                return 0;
+            }
+            p += 3;
+        } else if (p[0] == 0xF0) {
+            if (p[1] < 0x90 || p[1] > 0xBF ||
+                    (p[2] & 0xc0) != 0x80 || (p[3] & 0xC0) != 0x80) {
+                return 0;
+            }
+            p += 4;
+        } else if (p[0] >= 0xF1 && p[0] <= 0xF3) {
+            if ((p[1] & 0xC0) != 0x80 || (p[2] & 0xC0) != 0x80 ||
+                    (p[3] & 0xC0) != 0x80) {
+                return 0;
+            }
+            p += 4;
+        } else if (p[0] == 0xF4) {
+            if (p[1] < 0x80 || p[1] > 0x8F || (p[2] & 0xC0) != 0x80 ||
+                    (p[3] & 0xC0) != 0x80) {
+                return 0;
+            }
+            p += 4;
+        } else {
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
 
 static inline uint8_t parse_vendormirror_type(const char *str) {
     if (!str) {

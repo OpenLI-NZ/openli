@@ -616,8 +616,10 @@ static int emit_voip_targets(libtrace_list_t *targets, yaml_emitter_t *emitter)
 static int emit_intercept_common(intercept_common_t *intcom,
         yaml_emitter_t *emitter) {
 
-    char buffer[64];
     yaml_event_t event;
+    char buffer[64];
+    char *allocbuffer;
+    size_t buflen;
 
     yaml_scalar_event_initialize(&event, NULL, (yaml_char_t *)YAML_STR_TAG,
             (yaml_char_t *)"liid", strlen("liid"), 1, 0,
@@ -625,10 +627,13 @@ static int emit_intercept_common(intercept_common_t *intcom,
     if (!yaml_emitter_emit(emitter, &event)) return -1;
 
     if (intcom->liid_format == OPENLI_LIID_FORMAT_BINARY_OCTETS) {
-        snprintf(buffer, 64, "0x%s", intcom->liid);
+        buflen = strlen(intcom->liid) + 3;
+        allocbuffer = malloc(buflen);
+        snprintf(allocbuffer, buflen, "0x%s", intcom->liid);
         yaml_scalar_event_initialize(&event, NULL, (yaml_char_t *)YAML_STR_TAG,
-                (yaml_char_t *)buffer, strlen(buffer), 1, 0,
+                (yaml_char_t *)allocbuffer, strlen(allocbuffer), 1, 0,
                 YAML_PLAIN_SCALAR_STYLE);
+        free(allocbuffer);
     } else {
         yaml_scalar_event_initialize(&event, NULL, (yaml_char_t *)YAML_STR_TAG,
                 (yaml_char_t *)intcom->liid, strlen(intcom->liid), 1, 0,
@@ -1514,6 +1519,9 @@ endemit:
 error:
     logger(LOG_INFO, "OpenLI: error while emitting intercept config: %s",
             emitter.problem);
+    if (buf.buffer) {
+        free(buf.buffer);
+    }
     yaml_emitter_delete(&emitter);
     return -1;
 
