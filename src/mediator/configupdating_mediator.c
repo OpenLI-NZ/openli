@@ -381,8 +381,8 @@ int handle_pcap_mediator_config_changes(mediator_state_t *state,
                 goto pcapfail;
             }
 
-            if (freqint <= 0) {
-                logger(LOG_INFO, "OpenLI mediator: invalid value for pcaprotatefreq option in update sent by provisioner, must be > 0: %ld", freqint);
+            if (errno == ERANGE || freqint <= 0 || freqint > (long)(UINT32_MAX / 60)) {
+                logger(LOG_INFO, "OpenLI mediator: invalid value for pcaprotatefreq option in update sent by provisioner, must be > 0 and not stupidly large: %ld", freqint);
                 goto pcapfail;
             }
 

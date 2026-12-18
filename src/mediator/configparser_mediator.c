@@ -381,7 +381,13 @@ static int mediator_parser(void *arg, yaml_document_t *doc UNUSED,
         state->pcaprotatefreq = strtoul((char *)value->data.scalar.value,
                 NULL, 10);
         if (state->pcaprotatefreq == 0) {
-            logger(LOG_INFO, "OpenLI: 0 is not a valid value for the 'pcaprotatefreq' config option.");
+            logger(LOG_INFO, "OpenLI: 0 is not a valid value for the 'pcaprotatefreq' config option, resetting to the default value of 30.");
+            state->pcaprotatefreq = 30;
+            return -1;
+        }
+        if (state->pcaprotatefreq > pow(2,31)) {
+            logger(LOG_INFO, "OpenLI: the value for the 'pcaprotatefreq' config option is absurdly high, resetting to the default value of 30.");
+            state->pcaprotatefreq = 30;
             return -1;
         }
     }

@@ -681,7 +681,8 @@ static void flush_pcap_outputs(lea_thread_state_t *state,
     struct timeval tv;
 
     gettimeofday(&tv, NULL);
-    if (tv.tv_sec % (60 * state->pcap_rotate_frequency) < 60) {
+    if (state->pcap_rotate_frequency > 0 &&
+            tv.tv_sec % (60ULL * state->pcap_rotate_frequency) < 60) {
         /* Rotation is due */
         pcap_rotate_traces(state, pstate);
         return;
