@@ -46,10 +46,10 @@
 #define OPENLI_YAML_MAX_PATH_DEPTH 10
 
 #define WRITE_QUOTED_VALUE(fout, value) \
-    fprintf(fout, " \"%s\"\n", value);
+    write_quoted_yaml_value(fout, value)
 
 #define WRITE_UNQUOTED_VALUE(fout, value) \
-    fprintf(fout, " %s\n", value);
+    write_unquoted_yaml_value(fout, value)
 
 
 typedef struct {
@@ -87,6 +87,54 @@ static void write_indent(FILE *fout, int depth) {
     for (i = 0; i < depth; i++) {
         fputs("  ", fout);
     }
+}
+
+static void write_quoted_yaml_value(FILE *fout, const char *value) {
+    const unsigned char *p;
+    fputs(" \"", fout);
+    if (value) {
+        for ( p = (const unsigned char *)value; *p != '\0'; p++) {
+            switch (*p) {
+                case '\\':
+                    fputs("\\\\", fout);
+                    break;
+                case '"':
+                    fputs("\\\"", fout);
+                    break;
+                case '\n':
+                    fputs("\\n", fout);
+                    break;
+                case '\r':
+                    fputs("\\r", fout);
+                    break;
+                case '\t':
+                    fputs("\\t", fout);
+                    break;
+                default:
+                    if (*p < 0x20 || *p == 0x7f) {
+                        fprintf(fout, "\\x%02x", *p);
+                    } else {
+                        fputc(*p, fout);
+                    }
+                    break;
+            }
+        }
+    }
+    fputs("\"\n", fout);
+}
+
+static void write_unquoted_yaml_value(FILE *fout, const char *value) {
+    const unsigned char *p;
+    fputc(' ', fout);
+    if (value) {
+        for ( p = (const unsigned char *)value; *p != '\0'; p++) {
+            if (*p == '\n' || *p == '\r' || *p < 0x20 || *p == 0x7f) {
+                continue;
+            }
+            fputc(*p, fout);
+        }
+    }
+    fputc('\n', fout);
 }
 
 static void parse_key_path(const char *key_path, char *parent, char *key) {
