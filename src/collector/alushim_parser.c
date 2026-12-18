@@ -209,7 +209,7 @@ int check_alu_intercept_payload(colthread_local_t *loc, uint8_t *payload,
             continue;
         }
 
-        cc_exclude = lookup_cc_prefix_filter(loc, alu->common.liid);
+        cc_exclude = lookup_cc_prefix_filter(loc, alu->common.liid_key);
         if (cc_exclude) {
             if (openli_cc_prefix_filter_match_l3(cc_exclude, l3, bodylen)) {
                 continue;

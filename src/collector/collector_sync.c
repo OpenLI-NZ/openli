@@ -418,8 +418,16 @@ static void create_unused_udpsink_mapping_from_sink(collector_sync_t *sync,
     config->key = strdup(sink->key);
     config->listenaddr = strdup(sink->listenaddr);
     config->listenport = strdup(sink->listenport);
-    config->sourcehost = strdup(sink->sourcehost);
-    config->sourceport = strdup(sink->sourceport);
+    if (sink->sourcehost) {
+        config->sourcehost = strdup(sink->sourcehost);
+    } else {
+        config->sourcehost = NULL;
+    }
+    if (sink->sourceport) {
+        config->sourceport = strdup(sink->sourceport);
+    } else {
+        config->sourceport = NULL;
+    }
     config->direction = sink->direction;
     config->encapfmt = sink->encapfmt;
     config->cin = sink->cin;
@@ -2157,7 +2165,7 @@ static void push_cc_exclude_withdraw(collector_sync_t *sync,
     HASH_ITER(hh, (sync_sendq_t *)(sync->glob->collector_queues), sendq, tmp) {
         memset(&msg, 0, sizeof(openli_pushed_t));
         msg.type = OPENLI_PUSH_REMOVE_IPCC_FILTERS;
-        msg.data.liid = strdup(cept->common.liid);
+        msg.data.liid = strdup(cept->common.liid_key);
         libtrace_message_queue_put(sendq->q, (void *)(&msg));
     }
 }
@@ -2211,7 +2219,8 @@ static openli_cc_prefix_filter_t *construct_openli_cc_prefix_filter(
     size_t i;
     openli_cc_prefix_filter_result_t res;
 
-    tries = openli_cc_prefix_filter_create(cept->common.liid, 1 + colqueues);
+    tries = openli_cc_prefix_filter_create(cept->common.liid_key,
+            1 + colqueues);
     for (i = 0; i < cept->cc_exclude_count; i++) {
         res = openli_cc_prefix_filter_add_cidr(tries, cept->cc_exclude_cidrs[i]);
         if (res == OPENLI_CC_PREFIX_FILTER_DUPLICATE) {
@@ -2220,7 +2229,7 @@ static openli_cc_prefix_filter_t *construct_openli_cc_prefix_filter(
         if (res != OPENLI_CC_PREFIX_FILTER_OK) {
             logger(LOG_INFO,
                     "OpenLI collector: unable to add IPCC filter prefix '%s' to LIID %s: %s",
-                    cept->cc_exclude_cidrs[i], cept->common.liid,
+                    cept->cc_exclude_cidrs[i], cept->common.liid_key,
                     openli_cc_prefix_filter_result_string(res));
             openli_cc_prefix_filter_destroy(tries);
             return NULL;

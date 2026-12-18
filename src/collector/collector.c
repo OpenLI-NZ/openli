@@ -1001,6 +1001,8 @@ static void stop_processing_thread(libtrace_t *trace UNUSED,
         free(flt);
     }
 
+    if (loc->last_ipcc_filter_liid) free(loc->last_ipcc_filter_liid);
+
     free_all_staticipsessions(&(loc->activestaticintercepts));
     free_all_rtpstreams(&(loc->activertpintercepts));
     free_all_vendmirror_intercepts(&(loc->activemirrorintercepts));
@@ -2061,10 +2063,12 @@ static int start_input(collector_global_t *glob, colinput_t *inp,
         return 1;
     }
 
-    inp->mirror_reass = mirror_reassembly_create();
     gettimeofday(&tv, NULL);
     if (tv.tv_sec < inp->start_at) {
         return 1;
+    }
+    if (inp->mirror_reass == NULL) {
+        inp->mirror_reass = mirror_reassembly_create();
     }
     if (!inp->pktcbs) {
         inp->pktcbs = trace_create_callback_set();

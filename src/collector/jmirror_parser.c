@@ -115,7 +115,7 @@ int check_jmirror_intercept_payload(colthread_local_t *loc, uint8_t *start,
                 cept->common.toend_time < pinfo->tv.tv_sec) {
             continue;
         }
-        cc_exclude = lookup_cc_prefix_filter(loc, cept->common.liid);
+        cc_exclude = lookup_cc_prefix_filter(loc, cept->common.liid_key);
         if (cc_exclude) {
             if (openli_cc_prefix_filter_match_l3(cc_exclude, l3, bodylen)) {
                 continue;

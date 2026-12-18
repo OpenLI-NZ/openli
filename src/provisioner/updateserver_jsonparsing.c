@@ -743,9 +743,19 @@ static int parse_intercept_common_json(struct json_intercept *jsonp,
 
     if (common->authcc) {
         common->authcc_len = strlen(common->authcc);
+        if (common->authcc_len != 2) {
+            snprintf(cinfo->answerstring, 4096,
+                    "'authcc' parameter must be exactly 2 letters");
+            return -1;
+        }
     }
     if (common->delivcc) {
         common->delivcc_len = strlen(common->delivcc);
+        if (common->delivcc_len != 2) {
+            snprintf(cinfo->answerstring, 4096,
+                    "'delivcc' parameter must be exactly 2 letters");
+            return -1;
+        }
     }
     if (common->liid) {
         common->liid_len = strlen(common->liid);

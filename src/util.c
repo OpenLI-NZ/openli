@@ -80,6 +80,13 @@ int validate_openli_liid(const char *liidstr, char *errbuf, size_t errlen) {
             return -1;
         }
 
+        if (len > 50) {
+            if (errbuf && errlen > 0) {
+                snprintf(errbuf, errlen, "Octet-defined LIID cannot be longer than 50 hex digit characters");
+            }
+            return -1;
+        }
+
         for (i = 0; i < len; i++) {
             char c = p[i];
             if (!isxdigit((int)c)) {
@@ -90,6 +97,12 @@ int validate_openli_liid(const char *liidstr, char *errbuf, size_t errlen) {
             }
         }
     } else {
+        if (len > 25) {
+            if (errbuf && errlen > 0) {
+                snprintf(errbuf, errlen, "ASCII LIID cannot be longer than 25 characters");
+            }
+            return -1;
+        }
         for (i = 0; i < len; i++) {
             char c = p[i];
             if (c < '!' || c > '~') {

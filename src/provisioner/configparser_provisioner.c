@@ -985,6 +985,9 @@ static void parse_intercept_common_fields(intercept_common_t *common,
                 "authcountrycode") == 0) {
         SET_CONFIG_STRING_OPTION(common->authcc, value);
         common->authcc_len = strlen(common->authcc);
+        if (common->authcc_len != 2) {
+            logger(LOG_INFO, "OpenLI: authcountrycode must be exactly two characters");
+        }
     }
     if (key->type == YAML_SCALAR_NODE &&
             value->type == YAML_SCALAR_NODE &&
@@ -992,6 +995,9 @@ static void parse_intercept_common_fields(intercept_common_t *common,
                 "deliverycountrycode") == 0) {
         SET_CONFIG_STRING_OPTION(common->delivcc, value);
         common->delivcc_len = strlen(common->delivcc);
+        if (common->delivcc_len != 2) {
+            logger(LOG_INFO, "OpenLI: deliverycountrycode must be exactly two characters");
+        }
     }
 
     if (key->type == YAML_SCALAR_NODE &&
@@ -1172,6 +1178,8 @@ static int parse_emailintercept_list(emailintercept_t **mailints,
 
         if (newcept->common.liid != NULL && newcept->common.authcc != NULL &&
                 newcept->common.delivcc != NULL &&
+                newcept->common.authcc_len == 2 &&
+                newcept->common.delivcc_len == 2 &&
                 tgtcount > 0 &&
                 newcept->common.destid > 0 &&
                 newcept->common.targetagency != NULL) {
@@ -1252,6 +1260,8 @@ static int parse_voipintercept_list(voipintercept_t **voipints,
         }
         if (newcept->common.liid != NULL && newcept->common.authcc != NULL &&
                 newcept->common.delivcc != NULL &&
+                newcept->common.authcc_len == 2 &&
+                newcept->common.delivcc_len == 2 &&
                 (libtrace_list_get_size(newcept->targets) > 0 ||
                     newcept->common.xid_count > 0) &&
                 newcept->common.destid > 0 &&
@@ -1449,6 +1459,8 @@ static int parse_ipintercept_list(ipintercept_t **ipints, yaml_document_t *doc,
 
         if (newcept->common.liid != NULL && newcept->common.authcc != NULL &&
                 newcept->common.delivcc != NULL &&
+                newcept->common.authcc_len == 2 &&
+                newcept->common.delivcc_len == 2 &&
                 newcept->username != NULL &&
                 newcept->common.destid > 0 &&
                 newcept->common.targetagency != NULL) {

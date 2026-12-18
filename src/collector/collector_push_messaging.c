@@ -559,8 +559,8 @@ void handle_push_mirror_intercept(colthread_local_t *loc,
 
         vmilist->sessionid = vmi->sessionid;
         vmilist->intercepts = NULL;
-        HASH_ADD_KEYPTR(hh, loc->activemirrorintercepts, &(vmi->sessionid),
-                sizeof(vmi->sessionid), vmilist);
+        HASH_ADD_KEYPTR(hh, loc->activemirrorintercepts, &(vmilist->sessionid),
+                sizeof(vmilist->sessionid), vmilist);
     }
 
     HASH_FIND(hh, vmilist->intercepts, vmi->common.liid_key,
@@ -586,6 +586,7 @@ void handle_halt_mirror_intercept(colthread_local_t *loc,
     if (parent == NULL) {
         logger(LOG_INFO, "OpenLI: collector thread was unable to remove JMirror intercept %u:%s, as the session ID was not present in its intercept set.",
                 vmi->sessionid, vmi->common.liid);
+        free_single_vendmirror_intercept(vmi);
         return;
     }
 
@@ -594,6 +595,7 @@ void handle_halt_mirror_intercept(colthread_local_t *loc,
     if (found == NULL) {
         logger(LOG_INFO, "OpenLI: collector thread was unable to remove JMirror intercept %u:%s, as the LIID was not present in its intercept list.",
                 vmi->sessionid, vmi->common.liid);
+        free_single_vendmirror_intercept(vmi);
         return;
     }
 
@@ -774,6 +776,7 @@ void handle_update_ipcc_filters(colthread_local_t *loc,
     }
 
     // invalidate cache
+    if (loc->last_ipcc_filter_liid) free(loc->last_ipcc_filter_liid);
     loc->last_ipcc_filter_liid = NULL;
     loc->last_ipcc_filter = NULL;
 
@@ -802,6 +805,7 @@ void handle_remove_ipcc_filters(colthread_local_t *loc, char *liid) {
     }
 
     // invalidate cache
+    if (loc->last_ipcc_filter_liid) free(loc->last_ipcc_filter_liid);
     loc->last_ipcc_filter_liid = NULL;
     loc->last_ipcc_filter = NULL;
     HASH_FIND(hh, loc->ipcc_filters, liid, strlen(liid), found);
@@ -907,8 +911,8 @@ void handle_modify_iprange(colthread_local_t *loc, staticipsession_t *ipr) {
             strlen(found->key), ipr_exist);
     if (!ipr_exist) {
         ipr->references = 1;
-        HASH_ADD_KEYPTR(hh, loc->activestaticintercepts, found->key,
-                strlen(found->key), ipr);
+        HASH_ADD_KEYPTR(hh, loc->activestaticintercepts, ipr->key,
+                strlen(ipr->key), ipr);
         ipr = NULL;
     } else {
         ipr_exist->references ++;

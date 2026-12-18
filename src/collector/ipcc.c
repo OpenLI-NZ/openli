@@ -44,7 +44,7 @@ inline openli_cc_prefix_filter_t *lookup_cc_prefix_filter(
 
     cc_prefix_exclusion_map_t *found;
 
-    if (loc->ipcc_filters == NULL) {
+    if (loc->ipcc_filters == NULL || liid == NULL) {
         return NULL;
     }
 
@@ -55,7 +55,10 @@ inline openli_cc_prefix_filter_t *lookup_cc_prefix_filter(
     }
 
     HASH_FIND(hh, loc->ipcc_filters, liid, strlen(liid), found);
-    loc->last_ipcc_filter_liid = liid;
+
+    if (loc->last_ipcc_filter_liid) free(loc->last_ipcc_filter_liid);
+    loc->last_ipcc_filter_liid = strdup(liid);
+
     if (found) {
         loc->last_ipcc_filter = found->cc_exclude;
         return found->cc_exclude;
@@ -166,7 +169,7 @@ static inline int lookup_dynamic_v4_subnets(struct sockaddr *cmp,
 
                 if (matchsess->common.liid) {
                     cc_exclude = lookup_cc_prefix_filter(loc,
-                            matchsess->common.liid);
+                            matchsess->common.liid_key);
                     if (suppress_cc(cc_exclude, AF_INET, pinfo)) {
                             continue;
                     }
@@ -271,7 +274,7 @@ static inline int lookup_static_ranges(struct sockaddr *cmp,
 
                 if (matchsess->common.liid) {
                     cc_exclude = lookup_cc_prefix_filter(loc,
-                            matchsess->common.liid);
+                            matchsess->common.liid_key);
                     if (suppress_cc(cc_exclude, family, pinfo)) {
                             continue;
                     }
@@ -353,7 +356,7 @@ static void singlev6_conn_contents(struct sockaddr_in6 *cmp,
 
                     if (sess->common.liid) {
                         cc_exclude = lookup_cc_prefix_filter(loc,
-                                sess->common.liid);
+                                sess->common.liid_key);
                         if (suppress_cc(cc_exclude, AF_INET6, pinfo)) {
                             continue;
                         }
@@ -457,7 +460,8 @@ int ipv4_comm_contents(libtrace_packet_t *pkt, packet_info_t *pinfo,
             }
 
             if (sess->common.liid) {
-                cc_exclude = lookup_cc_prefix_filter(loc, sess->common.liid);
+                cc_exclude = lookup_cc_prefix_filter(loc,
+                        sess->common.liid_key);
                 if (suppress_cc(cc_exclude, AF_INET, pinfo)) {
                     continue;
                 }
@@ -503,7 +507,7 @@ int ipv4_comm_contents(libtrace_packet_t *pkt, packet_info_t *pinfo,
             }
 
             if (sess->common.liid) {
-                cc_exclude = lookup_cc_prefix_filter(loc, sess->common.liid);
+                cc_exclude = lookup_cc_prefix_filter(loc, sess->common.liid_key);
                 if (suppress_cc(cc_exclude, AF_INET, pinfo)) {
                     continue;
                 }
